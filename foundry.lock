@@ -1,0 +1,14 @@
+{
+  "dependencies/openzeppelin-contracts": {
+    "rev": "78eb1602019c89be5376a1d81cac2eead014e2bf"
+  },
+  "dependencies/v4-core": {
+    "tag": {
+      "name": "v4.0.0",
+      "rev": "e50237c43811bd9b526eff40f26772152a42daba"
+    }
+  },
+  "dependencies/v4-periphery": {
+    "rev": "60cd93803ac2b7fa65fd6cd351fd5fd4cc8c9db5"
+  }
+}

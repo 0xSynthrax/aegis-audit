@@ -1,0 +1,64 @@
+[profile.default]
+# Use existing contracts directory instead of src
+src = "contracts"
+
+# Output directory for compiled artifacts
+out = "out"
+
+# Libraries directory for dependencies
+libs = ["dependencies"]
+
+# Cache directory
+cache_path = "cache_forge"
+
+# Solidity compiler settings
+solc_version = "0.8.26"
+optimizer = true
+optimizer_runs = 1
+bytecode_hash = "none"  # Must match hardhat.config.ts for cross-tool compatibility
+via_ir = true
+ignored_error_codes = [5574]  # Allow version pragma mismatch warnings
+auto_detect_solc = false
+
+# Test settings
+test = "test/foundry"
+
+# Script directory for deployment scripts
+script = "script"
+
+# EVM version
+evm_version = "cancun"
+
+# Gas reports
+gas_reports = ["*"]
+
+# Soldeer configuration
+[soldeer]
+remappings_generate = true
+remappings_regenerate = false
+
+# Formatter settings
+[fmt]
+line_length = 120
+tab_width = 2
+bracket_spacing = true
+
+# Documentation settings
+[doc]
+out = "docs"
+title = "Hardhat + Foundry Template"
+
+# RPC URL configurations for different networks
+[rpc_endpoints]
+mainnet = "https://1rpc.io/eth"
+sepolia = "https://0xrpc.io/sep"
+polygon = "https://1rpc.io/matic"
+
+# Local development
+anvil = "http://127.0.0.1:8545"
+
+[dependencies]
+forge-std = "1.10.0"
+"@openzeppelin-contracts" = "5.1.0"
+"@uniswap/v4-core" = "0.0.1"
+"@uniswap/v4-periphery" = "0.0.1"

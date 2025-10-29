@@ -1,0 +1,141 @@
+// SPDX-License-Identifier: UNLICENSED
+pragma solidity ^0.8.25;
+
+import {AegisDFF} from "../../contracts/AegisDFF.sol";
+import {LiquidityAdapter, IAegisV4Adapter} from "../../contracts/LiquidityAdapter.sol";
+import {PoolKey} from "@uniswap/v4-core/src/types/PoolKey.sol";
+import {PoolId, PoolIdLibrary} from "@uniswap/v4-core/src/types/PoolId.sol";
+import {Currency, CurrencyLibrary} from "@uniswap/v4-core/src/types/Currency.sol";
+import {StateLibrary} from "@uniswap/v4-core/src/libraries/StateLibrary.sol";
+import {PoolManager} from "@uniswap/v4-core/src/PoolManager.sol";
+import {TickMath} from "@uniswap/v4-core/src/libraries/TickMath.sol";
+import {IPoolManager} from "@uniswap/v4-core/src/interfaces/IPoolManager.sol";
+import {PoolSwapTest} from "@uniswap/v4-core/src/test/PoolSwapTest.sol";
+import {MockERC20} from "solmate/src/test/utils/mocks/MockERC20.sol";
+import {Base_Test} from "aegis-dfm-test/revamped/Base_Test.sol";
+import {IERC20Metadata} from "@openzeppelin/contracts/token/ERC20/extensions/IERC20Metadata.sol";
+
+contract StubV4Adapter is IAegisV4Adapter {
+  using PoolIdLibrary for PoolKey;
+
+  IPoolManager public immutable poolManager;
+  uint256 public nextPositionId = 1;
+  mapping(uint256 => uint128) public positionLiquidity;
+
+  constructor(IPoolManager pm) {
+    poolManager = pm;
+  }
+
+  function ensurePool(PoolKey calldata key, uint160 sqrtPriceX96) external override returns (int24 alignedTick) {
+    PoolId pid = key.toId();
+    (uint160 sqrtP,,,) = StateLibrary.getSlot0(poolManager, pid);
+    if (sqrtP == 0 && sqrtPriceX96 != 0) {
+      alignedTick = PoolManager(address(poolManager)).initialize(key, sqrtPriceX96);
+    } else {
+      (, int24 tick,,) = StateLibrary.getSlot0(poolManager, pid);
+      alignedTick = _alignToSpacing(tick, key.tickSpacing);
+    }
+  }
+
+  function mintPosition(
+    PoolKey calldata,
+    int24,
+    int24,
+    uint128 liquidityDesired,
+    address,
+    uint256,
+    uint256,
+    uint256
+  ) external payable override returns (uint256 tokenId, uint128 liquidityMinted, uint256 usedAmount0, uint256 usedAmount1) {
+    tokenId = nextPositionId++;
+    liquidityMinted = liquidityDesired;
+    positionLiquidity[tokenId] += liquidityMinted;
+    usedAmount0 = 0;
+    usedAmount1 = 0;
+  }
+
+  function decreaseLiquidity(
+    PoolKey calldata,
+    uint256 positionId,
+    uint128 liquidityToRemove,
+    uint256,
+    uint256,
+    uint256
+  ) external override returns (uint256 out0, uint256 out1) {
+    uint128 stored = positionLiquidity[positionId];
+    if (stored <= liquidityToRemove) {
+      delete positionLiquidity[positionId];
+    } else {
+      positionLiquidity[positionId] = stored - liquidityToRemove;
+    }
+    out0 = 0;
+    out1 = 0;
+  }
+
+  function collect(
+    PoolKey calldata,
+    uint256,
+    address
+  ) external pure override returns (uint256 fees0, uint256 fees1) {
+    return (0, 0);
+  }
+
+  function _alignToSpacing(int24 tick, int24 spacing) internal pure returns (int24) {
+    int24 rem = tick % spacing;
+    if (rem == 0) return tick;
+    if (tick >= 0) return tick - rem;
+    return tick - (rem + spacing);
+  }
+}
+
+contract AegisDFFHookIntegrationTest is Base_Test {
+  using PoolIdLibrary for PoolKey;
+  using CurrencyLibrary for Currency;
+
+  LiquidityAdapter internal adapter;
+  StubV4Adapter internal stub;
+  AegisDFF internal vault;
+  PoolId internal vaultPoolId;
+
+  function setUp() public override {
+    Base_Test.setUp();
+
+    stub = new StubV4Adapter(manager);
+    adapter = new LiquidityAdapter(stub, manager);
+
+    MockERC20 assetToken = MockERC20(Currency.unwrap(currency0));
+    vault = new AegisDFF(IERC20Metadata(address(assetToken)), "Hook-Integration");
+    vault.setDefaultAdapter(adapter);
+    vault.setPoolManager(manager);
+    vault.setPriceGuard(10, 500); // 0.5% max deviation over 10s TWAP window
+
+    (PoolId pid,) = vault.addPool(poolKey);
+    vaultPoolId = pid;
+
+    vm.warp(block.timestamp + 15);
+    PoolSwapTest.TestSettings memory settings = PoolSwapTest.TestSettings({takeClaims: false, settleUsingBurn: false});
+    swapRouter.swap(poolKey, SWAP_PARAMS, settings, ZERO_BYTES);
+    vm.warp(block.timestamp + 15);
+
+    // removed: spotAndTwapSqrtPrice
+    assertTrue(valid, "oracle not primed");
+    assertGt(spot, 0);
+    assertGt(twap, 0);
+
+    uint160 sqrtPrice = TickMath.getSqrtPriceAtTick(0);
+    vault.addSingleSidedWithGap(pid, sqrtPrice, true, 1e9, 1e9, 0);
+  }
+
+  function test_TwapGuardPassesForHookedPool() public {
+    // removed: spotAndTwapSqrtPrice
+    assertTrue(valid, "twap invalid");
+    uint256 spotU = uint256(spot);
+    uint256 twapU = uint256(twap);
+    uint256 diff = spotU > twapU ? spotU - twapU : twapU - spotU;
+    if (spotU > 0) {
+      assertLt(diff * 100, spotU, "spot/twap mismatch >1%");
+    } else {
+      assertEq(diff, 0, "expected zero price");
+    }
+  }
+}
