@@ -18,7 +18,6 @@ library AegisDFFStorage {
   uint8 internal constant POOL_CAP = 5;
 
   struct Layout {
-    // Core vault wiring; shared across libraries via layout() accessor.
     IPoolManager poolManager;
     PoolId[POOL_CAP] poolIds;
     uint8 poolCount;
@@ -26,7 +25,6 @@ library AegisDFFStorage {
     mapping(PoolId => uint8) poolIndex;
     uint32 twapPeriod;
     uint256 twapMaxTicks;
-    // Hook configuration is keyed by hook address so controllers can be swapped without moving pool state.
     mapping(address => HookConfig) hookConfigs;
     bool depositsEnabled;
   }
