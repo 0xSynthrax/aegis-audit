@@ -7,6 +7,8 @@ import { TickMath } from "@uniswap/v4-core/src/libraries/TickMath.sol";
 import { StateLibrary } from "@uniswap/v4-core/src/libraries/StateLibrary.sol";
 import { PoolSwapTest } from "@uniswap/v4-core/src/test/PoolSwapTest.sol";
 import { SwapParams } from "@uniswap/v4-core/src/types/PoolOperation.sol";
+import { SafeERC20 } from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
+import { IERC20 } from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 
 import { AegisTypes } from "../../contracts/libraries/AegisTypes.sol";
 
@@ -15,6 +17,7 @@ import "./AegisDFF.EngineFlows.t.sol";
 contract AegisDFFEngineFullRangeGrowthTest is AegisDFFEngineFlowsTest {
   using PoolIdLibrary for PoolKey;
   using CurrencyLibrary for Currency;
+  using SafeERC20 for IERC20;
 
   uint256 internal constant INITIAL_SWAP_IN = 5e23;
   uint256 internal constant FOLLOW_ON_DEPOSIT = 1e24;
@@ -45,7 +48,7 @@ contract AegisDFFEngineFullRangeGrowthTest is AegisDFFEngineFlowsTest {
       vm.roll(block.number + 1);
 
       vm.prank(owner);
-      (uint128 baseLiquidity, uint128 tailLiquidity) = vault.rebalanceFullRange(enginePid, type(uint256).max);
+      (uint128 baseLiquidity, uint128 tailLiquidity) = vault.rebalanceFullRange(enginePid);
       uint256 currentShares = engine.balanceOf(address(vault), shareId);
       assertGt(baseLiquidity, 0, "engine rebalance must keep full-range metadata");
       assertGt(currentShares, previousShares, "engine shares should increase after redeploy");
@@ -59,7 +62,7 @@ contract AegisDFFEngineFullRangeGrowthTest is AegisDFFEngineFlowsTest {
     vm.roll(block.number + 1);
 
     vm.prank(owner);
-    (uint128 baseAfterSell, uint128 tailAfterSell) = vault.rebalanceFullRange(enginePid, type(uint256).max);
+    (uint128 baseAfterSell, uint128 tailAfterSell) = vault.rebalanceFullRange(enginePid);
     uint256 sharesAfterSell = engine.balanceOf(address(vault), shareId);
 
     assertEq(sharesAfterSell, previousShares, "engine shares should remain constant after net sells");

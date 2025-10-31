@@ -69,7 +69,7 @@ contract AegisDFFTwapGuardTest is Base_Test {
     console2.log("max deviation ticks");
     console2.logUint(5);
     vm.expectRevert(abi.encodeWithSelector(AegisDFF.HighVolatility.selector, twapTick, spotTick, 5));
-    vault.rebalanceFullRange(pid, 1e18);
+    vault.rebalanceFullRange(pid);
     console2.log("==> guard blocked rebalance on positive deviation");
   }
 
@@ -88,7 +88,7 @@ contract AegisDFFTwapGuardTest is Base_Test {
     console2.log("max deviation ticks");
     console2.logUint(5);
     vm.expectRevert(abi.encodeWithSelector(AegisDFF.HighVolatility.selector, twapTick, spotTick, 5));
-    vault.rebalanceFullRange(pid, 1e18);
+    vault.rebalanceFullRange(pid);
     console2.log("==> guard blocked rebalance on negative deviation");
   }
 
@@ -96,7 +96,7 @@ contract AegisDFFTwapGuardTest is Base_Test {
     vault.setPriceGuard(60, 500);
     vm.warp(block.timestamp + 61);
     _swap(true, SMALL_SWAP);
-    (uint128 baseLiq,) = vault.rebalanceFullRange(pid, 1e18);
+    (uint128 baseLiq,) = vault.rebalanceFullRange(pid);
     assertGt(baseLiq, 0, "base liquidity missing");
     console2.log("=== twap guard within threshold ===");
     console2.log("base liquidity after guarded rebalance");
@@ -108,7 +108,7 @@ contract AegisDFFTwapGuardTest is Base_Test {
     vault.setPriceGuard(0, 0);
     vm.warp(block.timestamp + 61);
     _swap(true, LARGE_SWAP);
-    vault.rebalanceFullRange(pid, 1e18);
+    vault.rebalanceFullRange(pid);
     console2.log("=== twap guard disabled ===");
     console2.log("==> rebalance succeeded without guard enforcement");
   }

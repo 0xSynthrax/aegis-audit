@@ -50,7 +50,7 @@ contract AegisDFFFullRangeGrowthTest is AegisDFFEngineFlowsTest {
       vm.roll(block.number + 1);
 
       vm.prank(owner);
-      (uint128 baseLiquidity,) = vault.rebalanceFullRange(poolId, type(uint256).max);
+      (uint128 baseLiquidity,) = vault.rebalanceFullRange(poolId);
       if (i == 0) {
         assertGt(baseLiquidity, 0, "initial rebalance must build base");
       } else {
@@ -70,7 +70,7 @@ contract AegisDFFFullRangeGrowthTest is AegisDFFEngineFlowsTest {
     vm.roll(block.number + 1);
 
     vm.prank(owner);
-    (uint128 baseAfterSell, uint128 tailAfterSell) = vault.rebalanceFullRange(poolId, type(uint256).max);
+    (uint128 baseAfterSell, uint128 tailAfterSell) = vault.rebalanceFullRange(poolId);
     assertGt(baseAfterSell, 0, "full range liquidity should remain deployed after sells");
     assertGe(baseAfterSell, preSellBaseLiquidity, "net sells should not reduce full-range liquidity");
     assertGt(tailAfterSell, 0, "tail liquidity should exist after reposition");

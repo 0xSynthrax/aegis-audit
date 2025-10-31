@@ -32,4 +32,6 @@ interface IAegisErrors {
   error PoolTokenMismatch();
   error InvalidHookVariant();
   error DepositsDisabled();
+  error WithdrawConvergenceFailed();
+  error InsufficientWithdrawOutput();
 }

@@ -13,6 +13,8 @@ import { AegisTypes } from "./AegisTypes.sol";
 import { AegisDFFStorage } from "./AegisDFFStorage.sol";
 import { AegisUnlockHandler } from "./AegisUnlockHandler.sol";
 import { IAegisErrors } from "../interfaces/IAegisErrors.sol";
+import { IAegisHook } from "../interfaces/IAegisHook.sol";
+import { IOracleManager } from "../interfaces/IOracleManager.sol";
 
 import { StateLibrary } from "@uniswap/v4-core/src/libraries/StateLibrary.sol";
 import { TruncGeoOracleMulti } from "aegis-dfm/TruncGeoOracleMulti.sol";
@@ -70,11 +72,24 @@ library AegisDFFUnlockExecutor {
     PoolId pid,
     AegisTypes.PoolSlot storage slot
   ) private view {
-    if (slot.variant != AegisTypes.HookVariant.DFM) return;
     if (stor.twapPeriod == 0 || stor.twapMaxTicks == 0) return;
-    TruncGeoOracleMulti oracle = ISpot(address(slot.key.hooks)).truncGeoOracle();
-    if (address(oracle) == address(0)) revert IAegisErrors.OracleMissing();
-    (int24 twapTick,) = oracle.consult(slot.key, stor.twapPeriod);
+    
+    int24 twapTick;
+    
+    if (slot.variant == AegisTypes.HookVariant.DFM) {
+      // DFM pools use TruncGeoOracleMulti
+      TruncGeoOracleMulti oracle = ISpot(address(slot.key.hooks)).truncGeoOracle();
+      if (address(oracle) == address(0)) revert IAegisErrors.OracleMissing();
+      (twapTick,) = oracle.consult(slot.key, stor.twapPeriod);
+    } else if (slot.variant == AegisTypes.HookVariant.Engine) {
+      // Engine pools use OracleManager
+      IOracleManager oracleManager = IAegisHook(address(slot.key.hooks)).ORACLE_MANAGER();
+      if (address(oracleManager) == address(0)) revert IAegisErrors.OracleMissing();
+      (twapTick,) = oracleManager.consult(slot.key, uint32(stor.twapPeriod));
+    } else {
+      return; // Unknown variant, skip guard
+    }
+    
     (, int24 spotTick,,) = StateLibrary.getSlot0(stor.poolManager, pid);
     int256 diff = int256(spotTick) - int256(twapTick);
     if (diff < 0) diff = -diff;

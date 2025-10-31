@@ -55,7 +55,6 @@ library AegisParams {
 
   struct RebalanceParams {
     PoolId pid;
-    uint256 baseAgBudget;
     uint256 swapAmount;
     bool zeroForOne;
     RangeParams base;

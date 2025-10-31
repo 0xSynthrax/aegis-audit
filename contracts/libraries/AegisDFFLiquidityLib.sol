@@ -71,14 +71,6 @@ library AegisDFFLiquidityLib {
     bytes memory result = manager.unlock(payload);
     AegisUnlockHandler.SeedResult memory decoded = abi.decode(result, (AegisUnlockHandler.SeedResult));
 
-    address vault = engineCtx.vault;
-    if (vault == address(0)) revert IAegisErrors.PoolManagerNotSet();
-    address token0 = Currency.unwrap(slot.key.currency0);
-    address token1 = Currency.unwrap(slot.key.currency1);
-    slot.baseline0 = IERC20(token0).balanceOf(vault);
-    slot.baseline1 = IERC20(token1).balanceOf(vault);
-    slot.baselineInitialized = true;
-
     emit PoolSeeded(pid, decoded.agSpent, decoded.liquidity, decoded.tickLower, decoded.tickUpper, decoded.salt);
     return decoded.liquidity;
   }
@@ -150,7 +142,6 @@ library AegisDFFLiquidityLib {
   /// @notice Rebalances a pool to full range with optional tail position
   /// @dev Closes existing positions, performs swap if needed, and deploys new full range
   /// @param pid The pool ID to rebalance
-  /// @param baseAgBudget AG budget for the base full range position
   /// @param rebalanceStart Earliest timestamp rebalancing is allowed
   /// @param vault The vault address
   /// @param engineCtx Engine context for Engine pools
@@ -158,7 +149,6 @@ library AegisDFFLiquidityLib {
   /// @return tailLiquidity Liquidity in the new tail position (if any)
   function rebalanceFullRange(
     PoolId pid,
-    uint256 baseAgBudget,
     uint256 rebalanceStart,
     address vault,
     AegisDFFEngineLib.EngineContext memory engineCtx
@@ -169,18 +159,10 @@ library AegisDFFLiquidityLib {
     if (address(manager) == address(0)) revert IAegisErrors.PoolManagerNotSet();
     AegisTypes.PoolSlot storage slot = stor.pools[pid];
     if (!slot.used) revert IAegisErrors.UnknownPool();
-    // Engine pools hold the full-range base inside the engine; pull it back out unless the caller opted to keep it.
-    if (slot.variant == AegisTypes.HookVariant.Engine && baseAgBudget != type(uint256).max) {
-      uint128 engineLiquidity = AegisDFFEngineLib.ownedLiquidity(slot, pid, engineCtx);
-      if (engineLiquidity > 0) {
-        AegisDFFEngineLib.withdrawTo(slot, pid, engineCtx, engineLiquidity, vault);
-      }
-    }
-
+    
     bytes memory payload = AegisParams.encodeRebalance(
       AegisParams.RebalanceParams({
         pid: pid,
-        baseAgBudget: baseAgBudget,
         swapAmount: 0,
         zeroForOne: false,
         base: AegisParams.RangeParams({ enabled: true, tickLower: 0, tickUpper: 0, salt: bytes32(0) }),

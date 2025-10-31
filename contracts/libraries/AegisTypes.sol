@@ -25,9 +25,6 @@ library AegisTypes {
     PositionInfo posLimit;
     int24 alignedTick;
     address engine;
-    uint256 baseline0;
-    uint256 baseline1;
-    bool baselineInitialized;
   }
 
   struct TokenAmount {

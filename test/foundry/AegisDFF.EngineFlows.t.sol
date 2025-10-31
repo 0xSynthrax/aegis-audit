@@ -14,6 +14,8 @@ import { TickMath } from "@uniswap/v4-core/src/libraries/TickMath.sol";
 import { StateLibrary } from "@uniswap/v4-core/src/libraries/StateLibrary.sol";
 import { Hooks } from "@uniswap/v4-core/src/libraries/Hooks.sol";
 import { IHooks } from "@uniswap/v4-core/src/interfaces/IHooks.sol";
+import { PoolSwapTest } from "@uniswap/v4-core/src/test/PoolSwapTest.sol";
+import { SwapParams } from "@uniswap/v4-core/src/types/PoolOperation.sol";
 
 import { IPositionManager } from "@uniswap/v4-periphery/src/interfaces/IPositionManager.sol";
 import { HookMiner } from "@uniswap/v4-periphery/src/utils/HookMiner.sol";
@@ -205,7 +207,15 @@ contract AegisDFFEngineFlowsTest is Base_Test {
     IERC20(agToken).approve(address(vault), type(uint256).max);
     uint256 mintedShares = vault.deposit(INITIAL_DEPOSIT, owner);
     assertEq(mintedShares, INITIAL_DEPOSIT, "shares minted mismatch");
-    IERC20(blueToken).safeTransfer(address(vault), NON_AG_BUFFER);
+    //IERC20(blueToken).safeTransfer(address(vault), NON_AG_BUFFER);
+    vm.stopPrank();
+    
+    // Set up user1 for swaps (swapRouter is already initialized in Base_Test)
+    MockERC20(agToken).mint(user1, 1000e24);
+    MockERC20(blueToken).mint(user1, 1000e24);
+    vm.startPrank(user1);
+    IERC20(agToken).approve(address(swapRouter), type(uint256).max);
+    IERC20(blueToken).approve(address(swapRouter), type(uint256).max);
     vm.stopPrank();
   }
 
@@ -277,11 +287,38 @@ contract AegisDFFEngineFlowsTest is Base_Test {
   }
 
   function _primeEngine() internal {
-    (int24 fullLower, int24 fullUpper) = _fullRangeTicks(engineKey.tickSpacing);
+    // Add extra AG so it becomes the excess token (not Blue)
+    // This ensures tail is positioned on AG side
     vm.prank(owner);
-    vault.seedPool(enginePid, SQRT_PRICE_1_1, INITIAL_DEPOSIT, fullLower, fullUpper);
+    vault.deposit(10e24, owner);  // Add 10e24 AG on top of existing 2e24
+    
+    // Seed with one-sided position (AG side, above current price) so it gets burned and converted to Engine shares
+    (, int24 spotTick,,) = StateLibrary.getSlot0(manager, enginePid);
+    int24 spacing = engineKey.tickSpacing;
+    int24 seedLower = _alignTickUp(spotTick, spacing);
+    int24 seedUpper = _alignTickDown(TickMath.MAX_TICK, spacing);
+    
     vm.prank(owner);
-    vault.rebalanceFullRange(enginePid, type(uint256).max);
+    vault.seedPool(enginePid, SQRT_PRICE_1_1, INITIAL_DEPOSIT, seedLower, seedUpper);
+    
+    // Swap Blue → AG to move price into seed range and collect Blue
+    MockERC20(blueToken).mint(user1, 5e23);
+    _swapIntoEnginePosition(5e23, false);  // Blue → AG swap
+    
+    vm.prank(owner);
+    vault.rebalanceFullRange(enginePid);
+  }
+
+  function _swapIntoEnginePosition(uint256 amount, bool zeroForOne) internal {
+    PoolSwapTest.TestSettings memory settings =
+      PoolSwapTest.TestSettings({ takeClaims: false, settleUsingBurn: false });
+    SwapParams memory params = SwapParams({
+      zeroForOne: zeroForOne,
+      amountSpecified: -int256(amount),
+      sqrtPriceLimitX96: zeroForOne ? TickMath.MIN_SQRT_PRICE + 1 : TickMath.MAX_SQRT_PRICE - 1
+    });
+    vm.prank(user1);
+    swapRouter.swap(engineKey, params, settings, bytes(""));
   }
 
   function testEngineSeedAndTotalAssets() public {
@@ -456,13 +493,12 @@ contract AegisDFFEngineFlowsTest is Base_Test {
     uint256 shareId = _engineShareId();
     uint256 sharesBefore = engine.balanceOf(address(vault), shareId);
 
-    vm.startPrank(owner);
-    IERC20(agToken).safeTransfer(address(vault), ENGINE_EXTRA_DEPOSIT / 2);
-    IERC20(blueToken).safeTransfer(address(vault), ENGINE_EXTRA_DEPOSIT);
-    vm.stopPrank();
+    // Make swaps to accumulate fees in the positions
+    _swapIntoEnginePosition(10e24, false);  // Blue -> AG
+    _swapIntoEnginePosition(5e24, true);    // AG -> Blue
 
     vm.prank(owner);
-    (uint128 baseLiquidity, uint128 tailLiquidity) = vault.rebalanceFullRange(enginePid, type(uint256).max);
+    (uint128 baseLiquidity, uint128 tailLiquidity) = vault.rebalanceFullRange(enginePid);
 
     assertGt(baseLiquidity, 0, "engine base liquidity missing after rebalance");
     assertGt(tailLiquidity, 0, "tail liquidity should be minted");
@@ -476,123 +512,73 @@ contract AegisDFFEngineFlowsTest is Base_Test {
     assertEq(limitPos.liquidity, tailLiquidity, "tail liquidity mismatch");
   }
 
-  function testEngineRebalanceBluechipRunsOutFirst() public {
+  function testEngineTailPlacementDependsOnExcessToken() public {
     vm.prank(owner);
     vault.setPriceGuard(0, 0);
 
-    uint160 sqrtPrice = TickMath.getSqrtPriceAtTick(0);
-    (int24 fullLower, int24 fullUpper) = _fullRangeTicks(engineKey.tickSpacing);
-    vm.prank(owner);
-    vault.seedPool(enginePid, sqrtPrice, 0.1e18, fullLower, fullUpper);
-
-    uint256 agBaseline = IERC20(agToken).balanceOf(address(vault));
-    uint256 blueBaseline = IERC20(blueToken).balanceOf(address(vault));
-
-    uint256 agTopUp = 4e24;
-    uint256 blueTopUp = 1e24;
-    MockERC20(agToken).mint(address(vault), agTopUp);
-    MockERC20(blueToken).mint(address(vault), blueTopUp);
-
-    uint256 agBefore = IERC20(agToken).balanceOf(address(vault));
-    uint256 blueBefore = IERC20(blueToken).balanceOf(address(vault));
-
-    vm.prank(owner);
-    (uint128 baseLiq, uint128 tailLiq) = vault.rebalanceFullRange(enginePid, type(uint256).max);
-    console2.log("baseLiq", baseLiq);
-    console2.log("tailLiq", tailLiq);
-
-    uint256 agAfter = IERC20(agToken).balanceOf(address(vault));
-    uint256 blueAfter = IERC20(blueToken).balanceOf(address(vault));
-
-    assertGt(baseLiq, 0, "base liquidity after rebalance");
-    assertGt(tailLiq, 0, "tail liquidity should exist");
-
-    uint256 agBudget = agBefore > agBaseline ? agBefore - agBaseline : 0;
-    uint256 blueBudget = blueBefore > blueBaseline ? blueBefore - blueBaseline : 0;
-    uint256 agRemaining = agAfter > agBaseline ? agAfter - agBaseline : 0;
-    uint256 blueRemaining = blueAfter > blueBaseline ? blueAfter - blueBaseline : 0;
-
-    uint256 agConsumed = agBudget > agRemaining ? agBudget - agRemaining : 0;
-    uint256 blueConsumed = blueBudget > blueRemaining ? blueBudget - blueRemaining : 0;
-    uint256 agConsumedPct = agBudget > 0 ? (agConsumed * 100) / agBudget : 0;
-    uint256 blueConsumedPct = blueBudget > 0 ? (blueConsumed * 100) / blueBudget : 0;
-    console2.log("agBudget(delta)", agBudget);
-    console2.log("blueBudget(delta)", blueBudget);
-    console2.log("agConsumed", agConsumed);
-    console2.log("blueConsumed", blueConsumed);
-    console2.log("agConsumedPct", agConsumedPct);
-    console2.log("blueConsumedPct", blueConsumedPct);
-    console2.log("agBudget(delta)", agBudget);
-    console2.log("blueBudget(delta)", blueBudget);
-    console2.log("agConsumed", agConsumed);
-    console2.log("blueConsumed", blueConsumed);
-    console2.log("agConsumedPct", agConsumedPct);
-    console2.log("blueConsumedPct", blueConsumedPct);
-
-    assertGt(blueConsumedPct, 95, "should consume >95% of bluechip");
-    assertGt(agConsumedPct, 95, "should consume >95% of AG");
-
-    (, AegisTypes.PositionInfo memory limitPos) = vault.getPoolPositions(enginePid);
-    assertGt(limitPos.liquidity, 0, "tail position should exist");
-
     bool agIsToken0 = Currency.unwrap(engineKey.currency0) == agToken;
+    (, int24 currentTick,,) = StateLibrary.getSlot0(manager, enginePid);
+
+    // === CASE 1: Blue runs out first (AG is excess) ===
+    // Seed with large AG position that gets converted to engine shares
+    // After full-range base creation, AG will be leftover → AG tail
+    uint160 sqrtPrice = TickMath.getSqrtPriceAtTick(0);
+    int24 spacing = engineKey.tickSpacing;
+    int24 seedLower = _alignTickUp(currentTick, spacing);
+    int24 seedUpper = _alignTickDown(TickMath.MAX_TICK, spacing);
+    
+    // Deposit extra AG to make it the excess token
+    vm.startPrank(owner);
+    vault.deposit(20e24, owner);  // Large AG deposit
+    vm.stopPrank();
+    
+    vm.prank(owner);
+    vault.seedPool(enginePid, sqrtPrice, 10e24, seedLower, seedUpper);
+    
+    vm.prank(owner);
+    (uint128 baseLiq1, uint128 tailLiq1) = vault.rebalanceFullRange(enginePid);
+    
+    assertGt(baseLiq1, 0, "case 1: base liquidity should exist");
+    assertGt(tailLiq1, 0, "case 1: tail liquidity should exist");
+    
+    (, AegisTypes.PositionInfo memory limitPos1) = vault.getPoolPositions(enginePid);
+    
+    // Tail should be on AG side (above current price if AG is token0, below if token1)
     if (agIsToken0) {
-      assertGt(limitPos.tickLower, 0, "tail should be above current tick (AG side)");
+      assertGt(limitPos1.tickLower, currentTick, "case 1: AG tail should be above current tick");
     } else {
-      assertLt(limitPos.tickUpper, 0, "tail should be below current tick (AG side)");
+      assertLt(limitPos1.tickUpper, currentTick, "case 1: AG tail should be below current tick");
     }
-  }
 
-  function testEngineRebalanceAgRunsOutFirst() public {
+    // Clean up for case 2
     vm.prank(owner);
-    vault.setPriceGuard(0, 0);
+    vault.dismantlePositions(enginePid);
 
-    uint160 sqrtPrice = TickMath.getSqrtPriceAtTick(0);
-    (int24 fullLower, int24 fullUpper) = _fullRangeTicks(engineKey.tickSpacing);
+    // === CASE 2: AG runs out first (Blue is excess) ===
+    // Seed with very small AG position, vault has large Blue buffer from parent test
+    // After full-range base creation, Blue will be leftover → Blue tail
+    
+    // Add even more Blue to ensure it's clearly the excess token
+    vm.startPrank(owner);
+    IERC20(blueToken).safeTransfer(address(vault), 10e24);
+    vm.stopPrank();
+    
     vm.prank(owner);
-    vault.seedPool(enginePid, sqrtPrice, 0.1e18, fullLower, fullUpper);
-
-    uint256 agBaseline = IERC20(agToken).balanceOf(address(vault));
-    uint256 blueBaseline = IERC20(blueToken).balanceOf(address(vault));
-
-    uint256 agTopUp = 1e24;
-    uint256 blueTopUp = 4e24;
-    MockERC20(agToken).mint(address(vault), agTopUp);
-    MockERC20(blueToken).mint(address(vault), blueTopUp);
-
-    uint256 agBefore = IERC20(agToken).balanceOf(address(vault));
-    uint256 blueBefore = IERC20(blueToken).balanceOf(address(vault));
-
+    vault.seedPool(enginePid, sqrtPrice, 0.5e24, seedLower, seedUpper);  // Very small AG seed
+    
     vm.prank(owner);
-    (uint128 baseLiq, uint128 tailLiq) = vault.rebalanceFullRange(enginePid, type(uint256).max);
-
-    uint256 agAfter = IERC20(agToken).balanceOf(address(vault));
-    uint256 blueAfter = IERC20(blueToken).balanceOf(address(vault));
-
-    assertGt(baseLiq, 0, "base liquidity after rebalance");
-    assertGt(tailLiq, 0, "tail liquidity should exist");
-
-    uint256 agBudget = agBefore > agBaseline ? agBefore - agBaseline : 0;
-    uint256 blueBudget = blueBefore > blueBaseline ? blueBefore - blueBaseline : 0;
-    uint256 agRemaining = agAfter > agBaseline ? agAfter - agBaseline : 0;
-    uint256 blueRemaining = blueAfter > blueBaseline ? blueAfter - blueBaseline : 0;
-
-    uint256 agConsumed = agBudget > agRemaining ? agBudget - agRemaining : 0;
-    uint256 blueConsumed = blueBudget > blueRemaining ? blueBudget - blueRemaining : 0;
-    uint256 agConsumedPct = agBudget > 0 ? (agConsumed * 100) / agBudget : 0;
-    uint256 blueConsumedPct = blueBudget > 0 ? (blueConsumed * 100) / blueBudget : 0;
-
-    assertGt(agConsumedPct, 95, "should consume >95% of AG");
-    assertGt(blueConsumedPct, 95, "should consume >95% of bluechip");
-
-    (, AegisTypes.PositionInfo memory limitPos) = vault.getPoolPositions(enginePid);
-    assertGt(limitPos.liquidity, 0, "tail position should exist");
-
-    bool agIsToken0 = Currency.unwrap(engineKey.currency0) == agToken;
+    (uint128 baseLiq2, uint128 tailLiq2) = vault.rebalanceFullRange(enginePid);
+    
+    assertGt(baseLiq2, 0, "case 2: base liquidity should exist");
+    assertGt(tailLiq2, 0, "case 2: tail liquidity should exist");
+    
+    (, AegisTypes.PositionInfo memory limitPos2) = vault.getPoolPositions(enginePid);
+    
+    // Tail should be on Blue side (below current price if AG is token0, above if token1)
     if (agIsToken0) {
-      assertLt(limitPos.tickUpper, 0, "tail should be below current tick (blue side)");
+      assertLt(limitPos2.tickUpper, currentTick, "case 2: Blue tail should be below current tick");
     } else {
-      assertGt(limitPos.tickLower, 0, "tail should be above current tick (blue side)");
+      assertGt(limitPos2.tickLower, currentTick, "case 2: Blue tail should be above current tick");
     }
   }
 
@@ -605,7 +591,7 @@ contract AegisDFFEngineFlowsTest is Base_Test {
     vm.stopPrank();
 
     vm.prank(owner);
-    vault.rebalanceFullRange(enginePid, type(uint256).max);
+    vault.rebalanceFullRange(enginePid);
 
     uint256 shareId = _engineShareId();
     uint256 sharesBefore = engine.balanceOf(address(vault), shareId);

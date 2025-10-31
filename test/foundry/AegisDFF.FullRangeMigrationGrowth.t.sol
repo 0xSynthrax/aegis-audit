@@ -8,6 +8,8 @@ import { TickMath } from "@uniswap/v4-core/src/libraries/TickMath.sol";
 import { StateLibrary } from "@uniswap/v4-core/src/libraries/StateLibrary.sol";
 import { PoolSwapTest } from "@uniswap/v4-core/src/test/PoolSwapTest.sol";
 import { SwapParams } from "@uniswap/v4-core/src/types/PoolOperation.sol";
+import { SafeERC20 } from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
+import { IERC20 } from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 
 import { console2 } from "forge-std/console2.sol";
 
@@ -18,6 +20,7 @@ import "./AegisDFF.EngineFlows.t.sol";
 contract AegisDFFFullRangeMigrationGrowthTest is AegisDFFEngineFlowsTest {
   using PoolIdLibrary for PoolKey;
   using CurrencyLibrary for Currency;
+  using SafeERC20 for IERC20;
 
   // Constants reused from the standalone DFM full-range growth test.
   uint256 internal constant DFM_AG_SEED = 10e18;
@@ -26,13 +29,21 @@ contract AegisDFFFullRangeMigrationGrowthTest is AegisDFFEngineFlowsTest {
   uint256 internal constant DFM_FOLLOW_ON_SWAP_IN = 750e18;
   uint256 internal constant DFM_REBALANCE_ROUNDS = 5;
   uint256 internal constant DFM_TOTAL_DEPOSIT = DFM_FOLLOW_ON_DEPOSIT * DFM_REBALANCE_ROUNDS;
+  // Reduce Blue buffer so AG is the excess token after base creation
+  uint256 internal constant DFM_BLUE_BUFFER = 5e18; // Much smaller than NON_AG_BUFFER
 
   // Constants reused from the engine full-range growth test.
-  uint256 internal constant ENGINE_INITIAL_SWAP_IN = 5e23;
+  uint256 internal constant ENGINE_INITIAL_SWAP_IN = 1e18; // 1 token
   uint256 internal constant ENGINE_FOLLOW_ON_DEPOSIT = 1e24;
-  uint256 internal constant ENGINE_FOLLOW_ON_SWAP_IN = 8e23;
+  uint256 internal constant ENGINE_FOLLOW_ON_SWAP_IN = 1e18; // 1 token
   uint256 internal constant ENGINE_REBALANCE_ROUNDS = 5;
   uint256 internal constant ENGINE_TOTAL_DEPOSIT = ENGINE_FOLLOW_ON_DEPOSIT * ENGINE_REBALANCE_ROUNDS;
+
+  function setUp() public override {
+    super.setUp();
+    // Note: Parent adds 5e24 Blue buffer which is too much for DFM testing
+    // We'll deposit extra AG to make AG the excess token
+  }
 
   function test_FullRangeGrowth_MigrateToEngine_ThenEngineGrowth() public {
     // Step 1: run the DFM full-range growth cycle.
@@ -45,8 +56,9 @@ contract AegisDFFFullRangeMigrationGrowthTest is AegisDFFEngineFlowsTest {
     uint128 seeded = vault.seedPool(poolId, SQRT_PRICE_1_1, DFM_AG_SEED, tailLower, tailUpper);
     assertGt(seeded, 0, "dfm seed should mint liquidity");
 
+    // Deposit much more AG than the parent test to overwhelm the Blue buffer
     vm.prank(owner);
-    vault.deposit(DFM_TOTAL_DEPOSIT, owner);
+    vault.deposit(DFM_TOTAL_DEPOSIT + 10e24, owner); // Extra 10e24 AG to ensure AG is excess
 
     uint128 previousBase;
     bool dfmGrew;
@@ -59,7 +71,7 @@ contract AegisDFFFullRangeMigrationGrowthTest is AegisDFFEngineFlowsTest {
       vm.roll(block.number + 1);
 
       vm.prank(owner);
-      (uint128 baseLiquidity,) = vault.rebalanceFullRange(poolId, DFM_FOLLOW_ON_DEPOSIT);
+      (uint128 baseLiquidity,) = vault.rebalanceFullRange(poolId);
       console2.log("DFM round", i);
       console2.log("  swap in", swapAmount);
       console2.log("  base liquidity", baseLiquidity);
@@ -98,9 +110,10 @@ contract AegisDFFFullRangeMigrationGrowthTest is AegisDFFEngineFlowsTest {
       vm.warp(block.timestamp + 1);
       vm.roll(block.number + 1);
 
+      uint256 rebalanceBudget = i == 0 ? ENGINE_FOLLOW_ON_DEPOSIT : type(uint256).max;
+
       vm.prank(owner);
-      (uint128 baseLiquidity, uint128 tailLiquidity) =
-        vault.rebalanceFullRange(enginePid, ENGINE_FOLLOW_ON_DEPOSIT);
+      (uint128 baseLiquidity, uint128 tailLiquidity) = vault.rebalanceFullRange(enginePid);
       uint256 currentShares = engine.balanceOf(address(vault), shareId);
       console2.log("Engine round", i);
       console2.log("  swap in", swapAmount);
@@ -124,7 +137,7 @@ contract AegisDFFFullRangeMigrationGrowthTest is AegisDFFEngineFlowsTest {
     vm.roll(block.number + 1);
 
     vm.prank(owner);
-    (uint128 baseAfterSell, uint128 tailAfterSell) = vault.rebalanceFullRange(enginePid, type(uint256).max);
+    (uint128 baseAfterSell, uint128 tailAfterSell) = vault.rebalanceFullRange(enginePid);
     assertGt(baseAfterSell, 0, "engine base should remain deployed");
     assertGe(baseAfterSell, lastBase, "engine base should not shrink after sells");
     assertGt(tailAfterSell, 0, "engine tail should remain deployed");
@@ -135,8 +148,14 @@ contract AegisDFFFullRangeMigrationGrowthTest is AegisDFFEngineFlowsTest {
   function _tailTicks(PoolKey memory key, PoolId pid) internal view returns (int24 lower, int24 upper) {
     int24 spacing = key.tickSpacing;
     (, int24 spotTick,,) = StateLibrary.getSlot0(manager, pid);
+    // Create a full-range tail on the AG side (upper side, since AG is token0)
+    // This allows the tail to capture all remaining AG from current price to infinity
     lower = _alignTickUp(spotTick, spacing);
-    upper = lower + spacing * 2;
+    upper = _alignTickDown(TickMath.MAX_TICK, spacing);
+    // Ensure upper doesn't exceed MAX_TICK after alignment
+    if (upper > TickMath.MAX_TICK) {
+      upper -= spacing;
+    }
   }
 
   function _convertDfmAgToBlue(uint256 amountIn) internal {

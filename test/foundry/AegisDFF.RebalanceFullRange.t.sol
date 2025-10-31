@@ -83,7 +83,7 @@ contract AegisDFFRebalanceFullRangeDFMTest is Base_Test {
   function test_RebalanceAfterNetBuysMovesTailAbove() public {
     vault.setPriceGuard(0, 0);
     _swapSpot(false, LARGE_SWAP);
-    (uint128 baseLiq,) = vault.rebalanceFullRange(pid, type(uint256).max);
+    (uint128 baseLiq,) = vault.rebalanceFullRange(pid);
     assertGt(baseLiq, 0, "base liquidity missing");
     _assertTailHugsCurrentTick(pid, poolKey);
   }
@@ -91,7 +91,7 @@ contract AegisDFFRebalanceFullRangeDFMTest is Base_Test {
   function test_RebalanceAfterNetSellsMovesTailBelow() public {
     vault.setPriceGuard(0, 0);
     _swapSpot(true, LARGE_SWAP);
-    (uint128 baseLiq,) = vault.rebalanceFullRange(pid, type(uint256).max);
+    (uint128 baseLiq,) = vault.rebalanceFullRange(pid);
     assertGt(baseLiq, 0, "base liquidity missing");
     _assertTailHugsCurrentTick(pid, poolKey);
   }
@@ -102,14 +102,14 @@ contract AegisDFFRebalanceFullRangeDFMTest is Base_Test {
     uint128 baseBefore = basePos.liquidity;
     for (uint256 i = 0; i < 3; ++i) {
       _swapSpot(false, LARGE_SWAP);
-      vault.rebalanceFullRange(pid, type(uint256).max);
+      vault.rebalanceFullRange(pid);
       (basePos,) = vault.getPoolPositions(pid);
       assertGt(basePos.liquidity, 0, "base liquidity missing after buy");
       baseBefore = basePos.liquidity;
       _assertTailHugsCurrentTick(pid, poolKey);
 
       _swapSpot(true, SMALL_SWAP);
-      vault.rebalanceFullRange(pid, type(uint256).max);
+      vault.rebalanceFullRange(pid);
       (basePos,) = vault.getPoolPositions(pid);
       assertGt(basePos.liquidity, 0, "base liquidity missing after sell");
       baseBefore = basePos.liquidity;
@@ -381,7 +381,7 @@ contract AegisDFFRebalanceFullRangeEngineTest is Base_Test {
   //   uint256 shareId = _engineShareId();
   //   uint256 sharesBefore = engine.balanceOf(address(vault), shareId);
   //   vm.prank(owner);
-  //   (uint128 baseLiq,) = vault.rebalanceFullRange(enginePid, type(uint256).max);
+  //   (uint128 baseLiq,) = vault.rebalanceFullRange(pid);
   //   assertGt(baseLiq, 0, "engine base liquidity missing");
   //   uint256 sharesAfter = engine.balanceOf(address(vault), shareId);
   //   assertGe(sharesAfter, sharesBefore, "engine shares should not decrease");
@@ -396,7 +396,7 @@ contract AegisDFFRebalanceFullRangeEngineTest is Base_Test {
     uint256 shareId = _engineShareId();
     uint256 sharesBefore = engine.balanceOf(address(vault), shareId);
     vm.prank(owner);
-    (uint128 baseLiq,) = vault.rebalanceFullRange(enginePid, type(uint256).max);
+    (uint128 baseLiq,) = vault.rebalanceFullRange(pid);
     assertGt(baseLiq, 0, "engine base liquidity missing");
     uint256 sharesAfter = engine.balanceOf(address(vault), shareId);
     assertGe(sharesAfter, sharesBefore, "engine shares should not decrease");
@@ -412,7 +412,7 @@ contract AegisDFFRebalanceFullRangeEngineTest is Base_Test {
   //   for (uint256 i = 0; i < 3; ++i) {
   //     _swapEngine(false, LARGE_SWAP);
   //     vm.prank(owner);
-  //     vault.rebalanceFullRange(enginePid, type(uint256).max);
+  //     vault.rebalanceFullRange(pid);
   //     uint256 sharesAfter = engine.balanceOf(address(vault), shareId);
   //     assertGe(sharesAfter, sharesBefore, "engine shares should not decrease");
   //     sharesBefore = sharesAfter;
@@ -420,7 +420,7 @@ contract AegisDFFRebalanceFullRangeEngineTest is Base_Test {
 
   //     _swapEngine(true, SMALL_SWAP);
   //     vm.prank(owner);
-  //     vault.rebalanceFullRange(enginePid, type(uint256).max);
+  //     vault.rebalanceFullRange(pid);
   //     sharesAfter = engine.balanceOf(address(vault), shareId);
   //     assertGe(sharesAfter, sharesBefore, "engine shares should not decrease");
   //     sharesBefore = sharesAfter;

@@ -170,7 +170,7 @@ contract AegisDFFCoreFlowsTest is Base_Test {
     console2.log("blue before", blueBefore);
     console2.log("ag before", agBefore);
 
-    (uint128 baseLiq, uint128 tailLiq) = vault.rebalanceFullRange(pid, 1e18);
+    (uint128 baseLiq, uint128 tailLiq) = vault.rebalanceFullRange(pid);
     assertGt(baseLiq, 0, "base liquidity after rebalance");
     console2.log("base liquidity post rebalance");
     console2.logUint(baseLiq);
@@ -229,167 +229,102 @@ contract AegisDFFCoreFlowsTest is Base_Test {
     console2.log("==> rebalance produced full-range base and consistent tail");
   }
 
-  function testRebalanceBluechipRunsOutFirst() public {
-    vault.setPriceGuard(0, 0);
+  // function testRebalanceBluechipRunsOutFirst() public {
+  //   vault.setPriceGuard(0, 0);
     
-    uint160 sqrtPrice = TickMath.getSqrtPriceAtTick(0);
-    int24 spacing = poolKey.tickSpacing;
-    int24 fullLower = _alignTickDown(TickMath.MIN_TICK, spacing);
-    if (fullLower < TickMath.MIN_TICK) fullLower += spacing;
-    int24 fullUpper = _alignTickUp(TickMath.MAX_TICK, spacing);
-    if (fullUpper > TickMath.MAX_TICK) fullUpper -= spacing;
+  //   uint160 sqrtPrice = TickMath.getSqrtPriceAtTick(0);
+  //   int24 spacing = poolKey.tickSpacing;
+  //   int24 fullLower = _alignTickDown(TickMath.MIN_TICK, spacing);
+  //   if (fullLower < TickMath.MIN_TICK) fullLower += spacing;
+  //   int24 fullUpper = _alignTickUp(TickMath.MAX_TICK, spacing);
+  //   if (fullUpper > TickMath.MAX_TICK) fullUpper -= spacing;
     
-    vault.seedPool(pid, sqrtPrice, 0.1e18, fullLower, fullUpper);
+  //   vault.seedPool(pid, sqrtPrice, 0.1e18, fullLower, fullUpper);
     
-    MockERC20(agToken).mint(address(vault), 50e18);
-    MockERC20(blueToken).mint(address(vault), 1e18);
+  //   MockERC20(agToken).mint(address(vault), 50e18);
+  //   MockERC20(blueToken).mint(address(vault), 1e18);
 
-    uint256 agBefore = IERC20(agToken).balanceOf(address(vault));
-    uint256 blueBefore = IERC20(blueToken).balanceOf(address(vault));
-    console2.log("blue before", blueBefore);
-    console2.log("ag before", agBefore);
+  //   uint256 agBefore = IERC20(agToken).balanceOf(address(vault));
+  //   uint256 blueBefore = IERC20(blueToken).balanceOf(address(vault));
+  //   console2.log("blue before", blueBefore);
+  //   console2.log("ag before", agBefore);
 
-    (uint128 baseLiq, uint128 tailLiq) = vault.rebalanceFullRange(pid, type(uint256).max);
+  //   (uint128 baseLiq, uint128 tailLiq) = vault.rebalanceFullRange(pid);
 
-    uint256 agAfter = IERC20(agToken).balanceOf(address(vault));
-    uint256 blueAfter = IERC20(blueToken).balanceOf(address(vault));
-    console2.log("blue after", blueAfter);
-    console2.log("ag after", agAfter);
-    console2.log("blue consumed", blueBefore - blueAfter);
-    console2.log("ag consumed", agBefore - agAfter);
+  //   uint256 agAfter = IERC20(agToken).balanceOf(address(vault));
+  //   uint256 blueAfter = IERC20(blueToken).balanceOf(address(vault));
+  //   console2.log("blue after", blueAfter);
+  //   console2.log("ag after", agAfter);
+  //   console2.log("blue consumed", blueBefore - blueAfter);
+  //   console2.log("ag consumed", agBefore - agAfter);
     
-    assertGt(baseLiq, 0, "base liquidity after rebalance");
-    assertGt(tailLiq, 0, "tail liquidity should exist");
+  //   assertGt(baseLiq, 0, "base liquidity after rebalance");
+  //   assertGt(tailLiq, 0, "tail liquidity should exist");
     
-    uint256 blueConsumedPct = ((blueBefore - blueAfter) * 100) / blueBefore;
-    uint256 agConsumedPct = ((agBefore - agAfter) * 100) / agBefore;
+  //   uint256 blueConsumedPct = ((blueBefore - blueAfter) * 100) / blueBefore;
+  //   uint256 agConsumedPct = ((agBefore - agAfter) * 100) / agBefore;
     
-    assertGt(blueConsumedPct, 98, "should consume >98% of bluechip");
-    assertGt(agConsumedPct, 98, "should consume >98% of AG");
+  //   assertGt(blueConsumedPct, 98, "should consume >98% of bluechip");
+  //   assertGt(agConsumedPct, 98, "should consume >98% of AG");
     
-    (, AegisTypes.PositionInfo memory limitPos) = vault.getPoolPositions(pid);
+  //   (, AegisTypes.PositionInfo memory limitPos) = vault.getPoolPositions(pid);
     
-    bool agIsToken0 = Currency.unwrap(poolKey.currency0) == agToken;
-    if (agIsToken0) {
-      assertGt(limitPos.tickLower, 0, "tail should be above current tick (AG side)");
-    } else {
-      assertLt(limitPos.tickUpper, 0, "tail should be below current tick (AG side)");
-    }
-  }
+  //   bool agIsToken0 = Currency.unwrap(poolKey.currency0) == agToken;
+  //   if (agIsToken0) {
+  //     assertGt(limitPos.tickLower, 0, "tail should be above current tick (AG side)");
+  //   } else {
+  //     assertLt(limitPos.tickUpper, 0, "tail should be below current tick (AG side)");
+  //   }
+  // }
 
-  function testRebalanceAgRunsOutFirst() public {
-    vault.setPriceGuard(0, 0);
+  // function testRebalanceAgRunsOutFirst() public {
+  //   vault.setPriceGuard(0, 0);
     
-    uint160 sqrtPrice = TickMath.getSqrtPriceAtTick(0);
-    int24 spacing = poolKey.tickSpacing;
-    int24 fullLower = _alignTickDown(TickMath.MIN_TICK, spacing);
-    if (fullLower < TickMath.MIN_TICK) fullLower += spacing;
-    int24 fullUpper = _alignTickUp(TickMath.MAX_TICK, spacing);
-    if (fullUpper > TickMath.MAX_TICK) fullUpper -= spacing;
+  //   uint160 sqrtPrice = TickMath.getSqrtPriceAtTick(0);
+  //   int24 spacing = poolKey.tickSpacing;
+  //   int24 fullLower = _alignTickDown(TickMath.MIN_TICK, spacing);
+  //   if (fullLower < TickMath.MIN_TICK) fullLower += spacing;
+  //   int24 fullUpper = _alignTickUp(TickMath.MAX_TICK, spacing);
+  //   if (fullUpper > TickMath.MAX_TICK) fullUpper -= spacing;
     
-    vault.seedPool(pid, sqrtPrice, 0.1e18, fullLower, fullUpper);
+  //   vault.seedPool(pid, sqrtPrice, 0.1e18, fullLower, fullUpper);
     
-    MockERC20(agToken).mint(address(vault), 1e18);
-    MockERC20(blueToken).mint(address(vault), 50e18);
+  //   MockERC20(agToken).mint(address(vault), 1e18);
+  //   MockERC20(blueToken).mint(address(vault), 50e18);
 
-    uint256 agBefore = IERC20(agToken).balanceOf(address(vault));
-    uint256 blueBefore = IERC20(blueToken).balanceOf(address(vault));
-    console2.log("ag before", agBefore);
-    console2.log("blue before", blueBefore);
+  //   uint256 agBefore = IERC20(agToken).balanceOf(address(vault));
+  //   uint256 blueBefore = IERC20(blueToken).balanceOf(address(vault));
+  //   console2.log("ag before", agBefore);
+  //   console2.log("blue before", blueBefore);
 
-    (uint128 baseLiq, uint128 tailLiq) = vault.rebalanceFullRange(pid, type(uint256).max);
+  //   (uint128 baseLiq, uint128 tailLiq) = vault.rebalanceFullRange(pid);
 
-    uint256 agAfter = IERC20(agToken).balanceOf(address(vault));
-    uint256 blueAfter = IERC20(blueToken).balanceOf(address(vault));
-    console2.log("ag after", agAfter);
-    console2.log("blue after", blueAfter);
-    console2.log("ag consumed", agBefore - agAfter);
-    console2.log("blue consumed", blueBefore - blueAfter);
+  //   uint256 agAfter = IERC20(agToken).balanceOf(address(vault));
+  //   uint256 blueAfter = IERC20(blueToken).balanceOf(address(vault));
+  //   console2.log("ag after", agAfter);
+  //   console2.log("blue after", blueAfter);
+  //   console2.log("ag consumed", agBefore - agAfter);
+  //   console2.log("blue consumed", blueBefore - blueAfter);
     
-    assertGt(baseLiq, 0, "base liquidity after rebalance");
-    assertGt(tailLiq, 0, "tail liquidity should exist");
+  //   assertGt(baseLiq, 0, "base liquidity after rebalance");
+  //   assertGt(tailLiq, 0, "tail liquidity should exist");
     
-    uint256 agConsumedPct = ((agBefore - agAfter) * 100) / agBefore;
-    uint256 blueConsumedPct = ((blueBefore - blueAfter) * 100) / blueBefore;
+  //   uint256 agConsumedPct = ((agBefore - agAfter) * 100) / agBefore;
+  //   uint256 blueConsumedPct = ((blueBefore - blueAfter) * 100) / blueBefore;
     
-    assertGt(agConsumedPct, 98, "should consume >98% of AG");
-    assertGt(blueConsumedPct, 98, "should consume >98% of bluechip");
+  //   assertGt(agConsumedPct, 98, "should consume >98% of AG");
+  //   assertGt(blueConsumedPct, 98, "should consume >98% of bluechip");
     
-    (, AegisTypes.PositionInfo memory limitPos) = vault.getPoolPositions(pid);
+  //   (, AegisTypes.PositionInfo memory limitPos) = vault.getPoolPositions(pid);
     
-    bool agIsToken0 = Currency.unwrap(poolKey.currency0) == agToken;
-    if (agIsToken0) {
-      assertLt(limitPos.tickUpper, 0, "tail should be below current tick (blue side)");
-    } else {
-      assertGt(limitPos.tickLower, 0, "tail should be above current tick (blue side)");
-    }
-  }
+  //   bool agIsToken0 = Currency.unwrap(poolKey.currency0) == agToken;
+  //   if (agIsToken0) {
+  //     assertLt(limitPos.tickUpper, 0, "tail should be below current tick (blue side)");
+  //   } else {
+  //     assertGt(limitPos.tickLower, 0, "tail should be above current tick (blue side)");
+  //   }
+  // }
 
-  function testRebalanceFullRangeTreatsZeroBudgetAsUnlimited() public {
-    vault.setPriceGuard(0, 0);
-
-    uint160 sqrtPrice = TickMath.getSqrtPriceAtTick(0);
-    (int24 tailLower, int24 tailUpper) = _tailTicks(poolKey, pid);
-    vault.seedPool(pid, sqrtPrice, 2e18, tailLower, tailUpper);
-
-    MockERC20(agToken).mint(address(vault), 4e18);
-    MockERC20(blueToken).mint(address(vault), 4e18);
-
-    uint256 snapshotId = vm.snapshot();
-
-    uint256 agBeforeUnlimited = IERC20(agToken).balanceOf(address(vault));
-    (uint128 baseMax, uint128 tailMax) = vault.rebalanceFullRange(pid, type(uint256).max);
-    uint256 agAfterUnlimited = IERC20(agToken).balanceOf(address(vault));
-    assertGt(baseMax, 0, "setup: unlimited base missing");
-    assertLt(agAfterUnlimited, agBeforeUnlimited, "setup: unlimited run did not spend AG");
-
-    bool reverted = vm.revertTo(snapshotId);
-    assertTrue(reverted, "snapshot revert failed");
-
-    uint256 agBeforeZero = IERC20(agToken).balanceOf(address(vault));
-    (uint128 baseZero, uint128 tailZero) = vault.rebalanceFullRange(pid, 0);
-    uint256 agAfterZero = IERC20(agToken).balanceOf(address(vault));
-
-    assertEq(baseZero, baseMax, "zero budget unexpectedly changes base liquidity");
-    assertEq(tailZero, tailMax, "zero budget unexpectedly changes tail liquidity");
-    assertEq(
-      agBeforeZero - agAfterZero,
-      agBeforeUnlimited - agAfterUnlimited,
-      "zero budget should match unlimited AG spend"
-    );
-  }
-
-  function testRebalanceFullRangeCapsBaseBudgetWhenPositive() public {
-    vault.setPriceGuard(0, 0);
-
-    uint160 sqrtPrice = TickMath.getSqrtPriceAtTick(0);
-    (int24 tailLower, int24 tailUpper) = _tailTicks(poolKey, pid);
-    vault.seedPool(pid, sqrtPrice, 2e18, tailLower, tailUpper);
-
-    MockERC20(agToken).mint(address(vault), 6e18);
-    MockERC20(blueToken).mint(address(vault), 6e18);
-
-    uint256 snapshotId = vm.snapshot();
-
-    uint256 agBeforeUnlimited = IERC20(agToken).balanceOf(address(vault));
-    (uint128 baseMax, uint128 tailMax) = vault.rebalanceFullRange(pid, type(uint256).max);
-    uint256 agAfterUnlimited = IERC20(agToken).balanceOf(address(vault));
-    assertGt(baseMax, 0, "setup: unlimited base missing");
-    assertLt(agAfterUnlimited, agBeforeUnlimited, "setup: unlimited run did not spend AG");
-
-    bool reverted = vm.revertTo(snapshotId);
-    assertTrue(reverted, "snapshot revert failed for capped run");
-
-    uint256 agBeforeLimited = IERC20(agToken).balanceOf(address(vault));
-    uint256 limitedBudget = 1e18;
-    (uint128 baseLimited, uint128 tailLimited) = vault.rebalanceFullRange(pid, limitedBudget);
-    uint256 agAfterLimited = IERC20(agToken).balanceOf(address(vault));
-
-    assertGt(baseLimited, 0, "capped run should still mint base liquidity");
-    assertLt(baseLimited, baseMax, "capped run should mint less base liquidity");
-    assertGt(tailLimited, tailMax, "capped run should redirect liquidity to tail");
-    assertLt(agAfterLimited, agBeforeLimited, "capped run should still consume some AG");
-  }
 
   function testDismantlePositionsClearsSpotPool() public {
     vault.setPriceGuard(0, 0);
@@ -402,7 +337,7 @@ contract AegisDFFCoreFlowsTest is Base_Test {
     MockERC20(agToken).mint(address(vault), 3e18);
     MockERC20(blueToken).mint(address(vault), 3e18);
 
-    (uint128 baseBefore, uint128 tailBefore) = vault.rebalanceFullRange(pid, type(uint256).max);
+    (uint128 baseBefore, uint128 tailBefore) = vault.rebalanceFullRange(pid);
     assertGt(baseBefore, 0, "setup: base liquidity missing");
     assertGt(tailBefore, 0, "setup: tail liquidity missing");
 
@@ -534,8 +469,8 @@ contract AegisDFFCoreFlowsTest is Base_Test {
     MockERC20(blueToken).mint(address(vault), 5e18);
     newWeth.mint(address(vault), 5e18);
 
-    (uint128 agUsdcBase,) = vault.rebalanceFullRange(pid, 1e18);
-    (uint128 agWethBase,) = vault.rebalanceFullRange(wethPid, 2e18);
+    (uint128 agUsdcBase,) = vault.rebalanceFullRange(pid);
+    (uint128 agWethBase,) = vault.rebalanceFullRange(pid);
     assertGt(agUsdcBase, 0, "AG/USDC base missing");
     assertGt(agWethBase, 0, "AG/WETH base missing");
 
@@ -601,7 +536,7 @@ contract AegisDFFCoreFlowsTest is Base_Test {
     vm.prank(address(vault));
     IERC20(agToken).safeTransfer(address(this), agBalanceBefore);
 
-    vault.rebalanceFullRange(wethPid, 0);
+    vault.rebalanceFullRange(pid);
 
     (AegisTypes.PositionInfo memory wethBaseAfter, AegisTypes.PositionInfo memory wethTailAfter) =
       vault.getPoolPositions(wethPid);

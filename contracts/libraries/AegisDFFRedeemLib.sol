@@ -143,15 +143,17 @@ library AegisDFFRedeemLib {
     idleTokenCount = _recordIdleToken(token0, ctx.agToken, idleTokens, idleTokenCount);
     idleTokenCount = _recordIdleToken(token1, ctx.agToken, idleTokens, idleTokenCount);
 
+    uint256 discountedShares = (ctx.shares * 95) / 100;
+
     bytes memory payload = AegisParams.encodeWithdrawEqual(
-      AegisParams.WithdrawParams({ pid: pid, owner: ctx.owner, recipient: ctx.receiver, shares: ctx.shares })
+      AegisParams.WithdrawParams({ pid: pid, owner: ctx.owner, recipient: ctx.receiver, shares: discountedShares })
     );
 
     bytes memory response = manager.unlock(payload);
     AegisUnlockHandler.WithdrawResult memory decoded = abi.decode(response, (AegisUnlockHandler.WithdrawResult));
 
     emit RedeemFromPool(
-      pid, ctx.owner, ctx.receiver, ctx.shares, decoded.amountToken0, decoded.amountToken1, decoded.amountAg
+      pid, ctx.owner, ctx.receiver, discountedShares, decoded.amountToken0, decoded.amountToken1, decoded.amountAg
     );
     return idleTokenCount;
   }
@@ -229,7 +231,7 @@ library AegisDFFRedeemLib {
   ) private returns (uint256 agCollected) {
     uint128 engineLiquidity = AegisDFFEngineLib.ownedLiquidity(slot, pid, ctx.engineCtx);
     if (engineLiquidity == 0) return 0;
-    uint128 liquidityToBurn = _scaleLiquidity(engineLiquidity, ctx.shares, ctx.supply, true);
+    uint128 liquidityToBurn = _scaleLiquidity(engineLiquidity, ctx.shares, ctx.supply, false);
     if (liquidityToBurn == 0) return 0;
 
     (uint256 amount0, uint256 amount1) =
@@ -331,3 +333,6 @@ library AegisDFFRedeemLib {
     }
   }
 }
+
+
+

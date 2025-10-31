@@ -49,6 +49,11 @@ contract AegisDFF is ERC4626, Ownable2Step, IUnlockCallback, IAegisErrors {
   IAllowanceTransfer public immutable PERMIT2;
   uint256 public immutable REBALANCE_START;
 
+  // Withdraw overshoot parameters - simple and reliable  
+  // Higher overshoot needed for small withdrawals (0.5%+) with engine/swap dynamics
+  uint256 public withdrawOvershootBps = 2500; // 25% overshoot by default (in bps)
+  uint256 public withdrawTolerance = 5e17; // 0.5 tokens tolerance (reasonable for complex redemptions)
+
   // ---------- Events ----------
   event PoolAdded(PoolId indexed poolId, uint8 indexed idx, PoolKey key);
   event PoolRemoved(PoolId indexed poolId, uint8 indexed idx);
@@ -263,10 +268,7 @@ contract AegisDFF is ERC4626, Ownable2Step, IUnlockCallback, IAegisErrors {
       posBase: AegisTypes.PositionInfo({ tickLower: 0, tickUpper: 0, liquidity: 0, salt: bytes32(0) }),
       posLimit: AegisTypes.PositionInfo({ tickLower: 0, tickUpper: 0, liquidity: 0, salt: bytes32(0) }),
       alignedTick: 0,
-      engine: config.engine,
-      baseline0: 0,
-      baseline1: 0,
-      baselineInitialized: false
+      engine: config.engine
     });
 
     emit PoolAdded(pid, idx, key);
@@ -359,16 +361,15 @@ contract AegisDFF is ERC4626, Ownable2Step, IUnlockCallback, IAegisErrors {
   /// @notice Rebalances a pool to full range with optional tail position (owner only)
   /// @dev Closes existing positions, performs swap if needed, and deploys new full range position
   /// @param pid The pool ID to rebalance
-  /// @param baseAgBudget AG budget for the base full range position
   /// @return baseLiquidity Liquidity in the new base position
   /// @return tailLiquidity Liquidity in the new tail position (if any)
-  function rebalanceFullRange(PoolId pid, uint256 baseAgBudget)
+  function rebalanceFullRange(PoolId pid)
     external
     onlyOwner
     returns (uint128 baseLiquidity, uint128 tailLiquidity)
   {
     (baseLiquidity, tailLiquidity) = AegisDFFLiquidityLib.rebalanceFullRange(
-      pid, baseAgBudget, REBALANCE_START, address(this), _engineContext()
+      pid, REBALANCE_START, address(this), _engineContext()
     );
   }
 
@@ -406,9 +407,15 @@ contract AegisDFF is ERC4626, Ownable2Step, IUnlockCallback, IAegisErrors {
   /// @dev Closes positions in the DFM pool and deploys them to the Engine pool
   /// @param dfmPid The source DFM pool ID
   /// @param enginePid The destination Engine pool ID
-  function migratePoolToEngine(PoolId dfmPid, PoolId enginePid) external onlyOwner {
-    AegisDFFMigrationLib.migratePoolToEngine(
-      dfmPid, enginePid, asset(), address(this), _engineContext()
+  /// @return baseLiquidity The amount of base liquidity created in engine
+  /// @return tailLiquidity The amount of tail liquidity created
+  function migratePoolToEngine(PoolId dfmPid, PoolId enginePid) 
+    external 
+    onlyOwner 
+    returns (uint128 baseLiquidity, uint128 tailLiquidity)
+  {
+    (baseLiquidity, tailLiquidity) = AegisDFFMigrationLib.migratePoolToEngine(
+      dfmPid, enginePid, asset(), address(this), _engineContext(), REBALANCE_START
     );
   }
 
@@ -489,16 +496,31 @@ contract AegisDFF is ERC4626, Ownable2Step, IUnlockCallback, IAegisErrors {
   }
 
   /// @notice Standard ERC4626 withdraw - burns shares for a specific AG amount
+  /// @dev Uses fixed overshoot to ensure users receive at least the requested amount
   /// @param assets Amount of AG tokens to withdraw
   /// @param receiver Address to receive the AG tokens
   /// @param owner Address that owns the shares
   /// @return shares Number of vault shares burned
   function withdraw(uint256 assets, address receiver, address owner) public override(ERC4626) returns (uint256 shares) {
     if (assets == 0) revert ZeroAssets();
-    shares = previewWithdraw(assets);
+    
+    // Calculate shares with overshoot to account for slippage/fees
+    shares = _calculateSharesWithOvershoot(assets);
+    
     uint256 assetsOut = _redeemToAg(shares, receiver, owner);
     if (assetsOut == 0) revert NoAssetsSent();
+    
+    // Verify we got at least the requested amount (within tolerance)
+    if (assetsOut + withdrawTolerance < assets) revert InsufficientWithdrawOutput();
+    
     return shares;
+  }
+
+  /// @notice Override previewWithdraw to estimate shares with overshoot
+  /// @param assets Amount of assets to withdraw
+  /// @return shares Estimated shares needed (includes overshoot)
+  function previewWithdraw(uint256 assets) public view override returns (uint256 shares) {
+    return _calculateSharesWithOvershoot(assets);
   }
 
   // ---------- Unlock callback ----------
@@ -744,5 +766,28 @@ contract AegisDFF is ERC4626, Ownable2Step, IUnlockCallback, IAegisErrors {
   /// @dev Returns the storage layout pointer for accessing vault state
   function _layout() private pure returns (AegisDFFStorage.Layout storage stor) {
     return AegisDFFStorage.layout();
+  }
+
+  /// @dev Calculate shares needed with fixed overshoot to account for slippage and fees
+  /// @param targetAssets The target amount of assets to withdraw
+  /// @return shares The shares needed (includes overshoot buffer)
+  function _calculateSharesWithOvershoot(uint256 targetAssets) private view returns (uint256 shares) {
+    uint256 supply = totalSupply();
+    if (supply == 0) return 0;
+
+    uint256 assets = totalAssets();
+    if (assets == 0) return 0;
+    
+    // Start with linear proportion
+    shares = Math.mulDiv(targetAssets, supply, assets);
+    
+    //LOGIC TBD: Add fixed overshoot percentage for now while we figure out secant method
+    
+    shares = shares + Math.mulDiv(shares, withdrawOvershootBps, MAX_BPS);
+    
+    // Cap at total supply
+    if (shares > supply) shares = supply;
+    
+    return shares;
   }
 }
