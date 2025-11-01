@@ -34,4 +34,5 @@ interface IAegisErrors {
   error DepositsDisabled();
   error WithdrawConvergenceFailed();
   error InsufficientWithdrawOutput();
+  error ExcessiveWithdrawAmount();
 }

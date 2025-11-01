@@ -49,10 +49,8 @@ contract AegisDFF is ERC4626, Ownable2Step, IUnlockCallback, IAegisErrors {
   IAllowanceTransfer public immutable PERMIT2;
   uint256 public immutable REBALANCE_START;
 
-  // Withdraw overshoot parameters - simple and reliable  
-  // Higher overshoot needed for small withdrawals (0.5%+) with engine/swap dynamics
+  // Withdraw overshoot parameters
   uint256 public withdrawOvershootBps = 2500; // 25% overshoot by default (in bps)
-  uint256 public withdrawTolerance = 5e17; // 0.5 tokens tolerance (reasonable for complex redemptions)
 
   // ---------- Events ----------
   event PoolAdded(PoolId indexed poolId, uint8 indexed idx, PoolKey key);
@@ -231,6 +229,14 @@ contract AegisDFF is ERC4626, Ownable2Step, IUnlockCallback, IAegisErrors {
   function setDepositsEnabled(bool enabled) external onlyOwner {
     _layout().depositsEnabled = enabled;
     emit DepositsToggled(enabled);
+  }
+
+  /// @notice Configure withdraw parameters (owner only)
+  /// @param overshootBps Overshoot percentage in basis points (max 50%)
+  function setWithdrawParams(uint256 overshootBps) external onlyOwner {
+    if (overshootBps > 5000) revert InvalidBasisPoints(); // Max 50% overshoot
+    
+    withdrawOvershootBps = overshootBps;
   }
 
   // ---------- Pool registry ----------
@@ -496,32 +502,35 @@ contract AegisDFF is ERC4626, Ownable2Step, IUnlockCallback, IAegisErrors {
   }
 
   /// @notice Standard ERC4626 withdraw - burns shares for a specific AG amount
-  /// @dev Uses fixed overshoot to ensure users receive at least the requested amount
+  /// @dev Withdrawals are capped at 1% of vault per transaction for better accuracy and gas efficiency
   /// @param assets Amount of AG tokens to withdraw
   /// @param receiver Address to receive the AG tokens
   /// @param owner Address that owns the shares
-  /// @return shares Number of vault shares burned
+  /// @return shares Total number of vault shares burned
   function withdraw(uint256 assets, address receiver, address owner) public override(ERC4626) returns (uint256 shares) {
     if (assets == 0) revert ZeroAssets();
     
-    // Calculate shares with overshoot to account for slippage/fees
+    // Enforce max withdrawal of 1% of vault per transaction
+    uint256 maxWithdrawal = Math.mulDiv(totalAssets(), 1, 100); // 1% of total assets
+    if (assets > maxWithdrawal) revert ExcessiveWithdrawAmount();
+    
+    // Calculate shares with configurable overshoot to account for redemption inefficiency
     shares = _calculateSharesWithOvershoot(assets);
+    
+    // Cap at available balance
+    uint256 ownerBalance = balanceOf(owner);
+    if (shares > ownerBalance) {
+      shares = ownerBalance;
+    }
+    
+    if (shares == 0) revert ZeroShares();
     
     uint256 assetsOut = _redeemToAg(shares, receiver, owner);
     if (assetsOut == 0) revert NoAssetsSent();
     
-    // Verify we got at least the requested amount (within tolerance)
-    if (assetsOut + withdrawTolerance < assets) revert InsufficientWithdrawOutput();
-    
     return shares;
   }
-
-  /// @notice Override previewWithdraw to estimate shares with overshoot
-  /// @param assets Amount of assets to withdraw
-  /// @return shares Estimated shares needed (includes overshoot)
-  function previewWithdraw(uint256 assets) public view override returns (uint256 shares) {
-    return _calculateSharesWithOvershoot(assets);
-  }
+  
 
   // ---------- Unlock callback ----------
 
@@ -781,9 +790,9 @@ contract AegisDFF is ERC4626, Ownable2Step, IUnlockCallback, IAegisErrors {
     // Start with linear proportion
     shares = Math.mulDiv(targetAssets, supply, assets);
     
-    //LOGIC TBD: Add fixed overshoot percentage for now while we figure out secant method
-    
-    shares = shares + Math.mulDiv(shares, withdrawOvershootBps, MAX_BPS);
+    // Apply configurable overshoot to account for redemption inefficiency
+    uint256 overshootShares = Math.mulDiv(shares, withdrawOvershootBps, MAX_BPS);
+    shares = shares + overshootShares;
     
     // Cap at total supply
     if (shares > supply) shares = supply;

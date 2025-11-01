@@ -17,7 +17,7 @@ import { Base_Test } from "aegis-dfm-test/revamped/Base_Test.sol";
 import { Permit2 } from "permit2/src/Permit2.sol";
 
 import { console2 } from "forge-std/console2.sol";
-import { AegisDFF } from "../../contracts/AegisDFF.sol";
+import { AegisDFF } from "../../../contracts/AegisDFF.sol";
 import { TruncGeoOracleMulti } from "aegis-dfm/TruncGeoOracleMulti.sol";
 
 contract AegisDFFTwapGuardTest is Base_Test {

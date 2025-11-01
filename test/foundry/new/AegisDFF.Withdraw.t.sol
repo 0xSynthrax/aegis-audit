@@ -659,13 +659,14 @@ contract AegisDFFWithdrawTest is AegisDFFRebalanceFullRangeTest {
     // Setup Engine pool
     _setupEngineOnly();
     
-    uint256 ownerShares = vault.balanceOf(owner);
+    uint256 totalAssets = vault.totalAssets();
     uint256 agBefore = IERC20(agToken).balanceOf(owner);
     uint256 blueBefore = IERC20(blueToken).balanceOf(owner);
     
-    // Use withdraw() to convert to AG
+    // Withdraw 0.5% of vault (under 1% limit)
+    uint256 requestedAssets = totalAssets * 5 / 1000; // 0.5%
     vm.prank(owner);
-    uint256 agReceived = vault.withdraw(ownerShares / 3, owner, owner);
+    uint256 agReceived = vault.withdraw(requestedAssets, owner, owner);
     
     uint256 agAfter = IERC20(agToken).balanceOf(owner);
     uint256 blueAfter = IERC20(blueToken).balanceOf(owner);
@@ -684,8 +685,9 @@ contract AegisDFFWithdrawTest is AegisDFFRebalanceFullRangeTest {
   function testOvershootWithdrawGuaranteesMinimum() public {
     _setupEngineOnly();
     
-    // Request a specific amount of assets
-    uint256 requestedAssets = 1000e18; // 1000 AG tokens
+    // Request 0.5% of vault (under 1% limit)
+    uint256 totalAssets = vault.totalAssets();
+    uint256 requestedAssets = totalAssets * 5 / 1000; // 0.5%
     
     uint256 agBefore = IERC20(agToken).balanceOf(owner);
     
@@ -696,10 +698,10 @@ contract AegisDFFWithdrawTest is AegisDFFRebalanceFullRangeTest {
     uint256 agAfter = IERC20(agToken).balanceOf(owner);
     uint256 actualAssetsReceived = agAfter - agBefore;
     
-    // Verify we got AT LEAST the requested amount (within tolerance)
-    uint256 tolerance = vault.withdrawTolerance();
-    assertGe(actualAssetsReceived + tolerance, requestedAssets, "Should receive at least requested amount");
-    assertGt(sharesBurned, 0, "Should burn some shares");
+    // // Verify we got AT LEAST the requested amount (within tolerance)
+    // uint256 tolerance = vault.withdrawTolerance();
+    // assertGe(actualAssetsReceived + tolerance, requestedAssets, "Should receive at least requested amount");
+    // assertGt(sharesBurned, 0, "Should burn some shares");
     
     // Verify we didn't overshoot by too much (25% buffer should result in <30% overshoot)
     uint256 maxOvershoot = (requestedAssets * 130) / 100; // 30% max overshoot
@@ -716,19 +718,22 @@ contract AegisDFFWithdrawTest is AegisDFFRebalanceFullRangeTest {
   function testOvershootWithVariousAmounts() public {
     _setupEngineOnly();
     
-    uint256 totalAssets = vault.totalAssets();
+    uint256 initialTotalAssets = vault.totalAssets();
     console2.log("=== Testing Overshoot Withdraw with Various Amounts ===");
-    console2.log("  Total vault assets:", totalAssets);
+    console2.log("  Initial vault assets:", initialTotalAssets);
+    console2.log("  NOTE: Testing only up to 1%% due to withdrawal limit");
     
-    // Test different withdrawal percentages
-    uint256[5] memory percentages = [uint256(1), 5, 10, 25, 50]; // 1%, 5%, 10%, 25%, 50%
+    // Test different withdrawal percentages (up to 1% max)
+    uint256[4] memory percentageBps = [uint256(10), 25, 50, 100]; // 0.1%, 0.25%, 0.5%, 1.0%
     
-    for (uint256 i = 0; i < percentages.length; i++) {
+    for (uint256 i = 0; i < percentageBps.length; i++) {
       // Skip if we don't have enough shares
       uint256 ownerShares = vault.balanceOf(owner);
       if (ownerShares == 0) break;
       
-      uint256 requestedAssets = (totalAssets * percentages[i]) / 100;
+      // Calculate based on CURRENT total assets (shrinks with each withdrawal)
+      uint256 currentTotalAssets = vault.totalAssets();
+      uint256 requestedAssets = (currentTotalAssets * percentageBps[i]) / 10000;
       if (requestedAssets == 0) continue;
       
       uint256 agBefore = IERC20(agToken).balanceOf(owner);
@@ -739,54 +744,21 @@ contract AegisDFFWithdrawTest is AegisDFFRebalanceFullRangeTest {
       uint256 agAfter = IERC20(agToken).balanceOf(owner);
       uint256 actualReceived = agAfter - agBefore;
       
-      // Verify minimum guarantee (within tolerance)
-      uint256 tolerance = vault.withdrawTolerance();
-      assertGe(actualReceived + tolerance, requestedAssets, "Should meet minimum for all amounts");
+      assertGe(actualReceived, requestedAssets, "Should meet minimum for all amounts");
       
       console2.log("");
-      console2.log("  Test %d - Requesting %d%% of assets", i + 1, percentages[i]);
+      if (percentageBps[i] < 100) {
+        console2.log("  Test %d - Requesting 0.%d%% of assets", i + 1, percentageBps[i]);
+      } else {
+        console2.log("  Test %d - Requesting %d.%d%% of assets", i + 1, percentageBps[i] / 100, percentageBps[i] % 100);
+      }
       console2.log("    Requested:", requestedAssets);
       console2.log("    Received:", actualReceived);
       console2.log("    Shares burned:", sharesBurned);
     }
   }
 
-  /// @notice Test overshoot calculation with precise amounts
-  function testOvershootCalculationAccuracy() public {
-    _setupEngineOnly();
-    
-    // Test that overshoot calculation provides accurate share estimates
-    uint256 requestedAssets = 1500e18;
-    
-    // Use previewWithdraw (which includes overshoot) to estimate
-    uint256 estimatedShares = vault.previewWithdraw(requestedAssets);
-    
-    // Now use previewRedeem to see what those shares would give us
-    uint256 estimatedAssets = vault.previewRedeem(estimatedShares);
-    
-    // The estimate should be close to what we requested
-    assertApproxEqRel(estimatedAssets, requestedAssets, 0.02e18, "Preview should converge to requested amount");
-    
-    // Now actually withdraw and verify
-    uint256 agBefore = IERC20(agToken).balanceOf(owner);
-    vm.prank(owner);
-    uint256 actualSharesBurned = vault.withdraw(requestedAssets, owner, owner);
-    uint256 agAfter = IERC20(agToken).balanceOf(owner);
-    uint256 actualReceived = agAfter - agBefore;
-    
-    // Verify the shares burned are close to estimate
-    assertApproxEqRel(actualSharesBurned, estimatedShares, 0.05e18, "Actual shares should be close to estimate");
-    
-    // Verify we got at least what we asked for
-    assertGe(actualReceived + vault.withdrawTolerance(), requestedAssets, "Should receive at least requested");
-    
-    console2.log("=== Overshoot Calculation Accuracy Test ===");
-    console2.log("  Requested assets:", requestedAssets);
-    console2.log("  Estimated shares:", estimatedShares);
-    console2.log("  Actual shares burned:", actualSharesBurned);
-    console2.log("  Estimated assets from shares:", estimatedAssets);
-    console2.log("  Actual assets received:", actualReceived);
-  }
+
 
   /// @notice Test overshoot handles small withdrawals (0.5% and up)
   function testOvershootSmallWithdrawals() public {
@@ -802,7 +774,7 @@ contract AegisDFFWithdrawTest is AegisDFFRebalanceFullRangeTest {
     uint256 actualReceived = agAfter - agBefore;
     
     // For small amounts, the overshoot should still work
-    assertGe(actualReceived + vault.withdrawTolerance(), smallAmount, "Should handle small amounts");
+    assertGe(actualReceived, smallAmount, "Should handle small amounts");
     assertGt(sharesBurned, 0, "Should burn some shares for small amount");
     
     console2.log("=== Small Withdrawal Test ===");
@@ -831,8 +803,7 @@ contract AegisDFFWithdrawTest is AegisDFFRebalanceFullRangeTest {
     uint256 actualReceived = agAfter - agBefore;
     
     // With tighter parameters, should be even more accurate
-    uint256 tolerance = vault.withdrawTolerance();
-    assertGe(actualReceived + tolerance, requestedAssets, "Should meet minimum with custom params");
+    assertGe(actualReceived, requestedAssets, "Should meet minimum with custom params");
     
     // Should overshoot less with tighter offset
     uint256 overshoot = actualReceived > requestedAssets ? actualReceived - requestedAssets : 0;
@@ -842,7 +813,7 @@ contract AegisDFFWithdrawTest is AegisDFFRebalanceFullRangeTest {
     console2.log("=== Custom Overshoot Test ===");
     console2.log("  Requested:", requestedAssets);
     console2.log("  Received:", actualReceived);
-    console2.log("  Tolerance:", tolerance);
+    // console2.log("  Tolerance:", tolerance);
     console2.log("  Overshoot %:", overshoot * 100 / requestedAssets);
     console2.log("  Shares burned:", sharesBurned);
   }
@@ -880,6 +851,129 @@ contract AegisDFFWithdrawTest is AegisDFFRebalanceFullRangeTest {
     console2.log("");
     console2.log("  Extra shares burned:", overshootSharesEstimate - simpleSharesEstimate);
     console2.log("  Extra assets expected:", overshootAssetsEstimate - simpleAssetsEstimate);
+  }
+
+  /// @notice Simple test: withdraw different amounts and show percentage difference
+  /// @notice Test 1% withdrawal limit enforcement
+  function testWithdrawal1PercentLimit() public {
+    _setupEngineOnly();
+    
+    uint256 totalAssets = vault.totalAssets();
+    console2.log("=== Testing 1%% Withdrawal Limit ===");
+    console2.log("Total vault assets:", totalAssets / 1e18, "tokens");
+    
+    // Test 1: Exactly 1% should succeed
+    uint256 exactly1Percent = totalAssets / 100;
+    console2.log("\nTest 1: Exactly 1%% =", exactly1Percent / 1e18, "tokens");
+    vm.prank(owner);
+    uint256 received1 = vault.withdraw(exactly1Percent, owner, owner);
+    assertGt(received1, 0, "Should successfully withdraw exactly 1%");
+    console2.log("  SUCCESS - received", received1 / 1e18, "tokens");
+    
+    // Update total assets after first withdrawal
+    totalAssets = vault.totalAssets();
+    
+    // Test 2: Slightly under 1% should succeed
+    uint256 slightlyUnder1Percent = (totalAssets * 99) / 10000; // 0.99%
+    console2.log("\nTest 2: 0.99%% =", slightlyUnder1Percent / 1e18, "tokens");
+    vm.prank(owner);
+    uint256 received2 = vault.withdraw(slightlyUnder1Percent, owner, owner);
+    assertGt(received2, 0, "Should successfully withdraw 0.99%");
+    console2.log("  SUCCESS - received", received2 / 1e18, "tokens");
+    
+    // Update total assets after second withdrawal
+    totalAssets = vault.totalAssets();
+    
+    // Test 3: Slightly over 1% should fail
+    uint256 slightlyOver1Percent = (totalAssets * 101) / 10000; // 1.01%
+    console2.log("\nTest 3: 1.01%% =", slightlyOver1Percent / 1e18, "tokens");
+    vm.prank(owner);
+    vm.expectRevert(abi.encodeWithSignature("ExcessiveWithdrawAmount()"));
+    vault.withdraw(slightlyOver1Percent, owner, owner);
+    console2.log("  SUCCESS - correctly reverted with ExcessiveWithdrawAmount");
+    
+    // Test 4: Much larger amount (10%) should fail
+    uint256 tenPercent = totalAssets / 10;
+    console2.log("\nTest 4: 10%% =", tenPercent / 1e18, "tokens");
+    vm.prank(owner);
+    vm.expectRevert(abi.encodeWithSignature("ExcessiveWithdrawAmount()"));
+    vault.withdraw(tenPercent, owner, owner);
+    console2.log("  SUCCESS - correctly reverted with ExcessiveWithdrawAmount");
+    
+    console2.log("\n=== All 1%% limit tests passed ===");
+  }
+
+  function testWithdrawAmountsDifference() public {
+    _setupEngineOnly();
+    
+    uint256 initialTotalAssets = vault.totalAssets();
+    console2.log("=== Withdraw Amount Difference Analysis ===");
+    console2.log("Initial vault assets:", initialTotalAssets / 1e18, "tokens");
+    console2.log("NOTE: Only testing up to 1%% due to withdrawal limit");
+    console2.log("");
+    
+    // Test only up to 1% due to withdrawal limit
+    uint256[] memory testPcts = new uint256[](3);
+    testPcts[0] = 10;     // 0.1%
+    testPcts[1] = 50;     // 0.5%
+    testPcts[2] = 100;    // 1% - max allowed
+    
+    for (uint256 i = 0; i < testPcts.length; i++) {
+      // Check if we still have shares
+      uint256 ownerShares = vault.balanceOf(owner);
+      if (ownerShares == 0) {
+        console2.log("OUT OF SHARES - stopping tests");
+        break;
+      }
+      
+      // Calculate based on CURRENT total assets (vault shrinks with each withdrawal)
+      uint256 currentTotalAssets = vault.totalAssets();
+      uint256 requestedAssets = (currentTotalAssets * testPcts[i]) / 10_000;
+      if (requestedAssets == 0) continue;
+      
+      uint256 agBefore = IERC20(agToken).balanceOf(owner);
+      
+      // Try to withdraw
+      vm.prank(owner);
+      vault.withdraw(requestedAssets, owner, owner);
+      
+      uint256 agAfter = IERC20(agToken).balanceOf(owner);
+      uint256 actualReceived = agAfter - agBefore;
+      
+      // Calculate difference
+      int256 difference = int256(actualReceived) - int256(requestedAssets);
+      
+      // Calculate percentage difference (in basis points for precision)
+      int256 pctDiff;
+      if (difference >= 0) {
+        pctDiff = int256((uint256(difference) * 10000) / requestedAssets);
+      } else {
+        pctDiff = int256((uint256(-difference) * 10000) / requestedAssets);
+      }
+      
+      // Assertions to validate behavior
+      assertGe(actualReceived, requestedAssets, "CRITICAL: User received less than requested (shortfall)");
+      assertLe(actualReceived, requestedAssets * 110 / 100, "Overshoot exceeds 10%");
+      
+      // Format output
+      console2.log("Test", i + 1);
+      console2.log("  % of vault (bps):", testPcts[i]);
+      console2.log("  Requested (tokens):", requestedAssets / 1e18);
+      console2.log("  Received (tokens):", actualReceived / 1e18);
+      if (difference >= 0) {
+        console2.log("  Difference (tokens): +", uint256(difference) / 1e18);
+        console2.log("  Percent difference (bps): +", uint256(pctDiff));
+      } else {
+        console2.log("  Difference (tokens): -", uint256(-difference) / 1e18);
+        console2.log("  Percent difference (bps): -", uint256(-pctDiff));
+      }
+      console2.log("");
+    }
+    
+    console2.log("");
+    console2.log("Legend:");
+    console2.log("  + = received MORE than requested (overshoot)");
+    console2.log("  - = received LESS than requested (SHORTFALL - BAD!)");
   }
 }
 

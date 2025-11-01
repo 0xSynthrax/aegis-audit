@@ -4,7 +4,8 @@ pragma solidity ^0.8.25;
 import { IERC20 } from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import { Math } from "@openzeppelin/contracts/utils/math/Math.sol";
 import { IPoolManager } from "@uniswap/v4-core/src/interfaces/IPoolManager.sol";
-import { PoolId } from "@uniswap/v4-core/src/types/PoolId.sol";
+import { PoolId, PoolIdLibrary } from "@uniswap/v4-core/src/types/PoolId.sol";
+import { PoolKey } from "@uniswap/v4-core/src/types/PoolKey.sol";
 import { Currency, CurrencyLibrary } from "@uniswap/v4-core/src/types/Currency.sol";
 import { BalanceDelta, BalanceDeltaLibrary } from "@uniswap/v4-core/src/types/BalanceDelta.sol";
 import { ModifyLiquidityParams, SwapParams } from "@uniswap/v4-core/src/types/PoolOperation.sol";
@@ -27,6 +28,7 @@ library AegisUnlockHandler {
   using CurrencyLibrary for Currency;
   using BalanceDeltaLibrary for BalanceDelta;
   using AegisDFFUnlockExecutor for AegisDFFUnlockExecutor.CallbackContext;
+  using PoolIdLibrary for PoolKey;
 
   struct SeedResult {
     uint256 agSpent;
@@ -859,13 +861,17 @@ library AegisUnlockHandler {
     AegisDFFUnlockExecutor.CallbackContext memory ctx,
     AegisParams.SwapParams memory params
   ) private returns (BalanceDelta) {
-    slot; // silence warning
+    // Ensure we're operating on the correct pool by using the slot's key
+    // This prevents issues when processing multiple pools in sequence
+    if (PoolId.unwrap(slot.key.toId()) != PoolId.unwrap(ctx.poolId)) {
+      revert UnsupportedAction(AegisParams.Action.Swap);
+    }
     SwapParams memory swapParams = SwapParams({
       zeroForOne: params.zeroForOne,
       amountSpecified: int256(params.amountSpecified),
       sqrtPriceLimitX96: params.zeroForOne ? TickMath.MIN_SQRT_PRICE + 1 : TickMath.MAX_SQRT_PRICE - 1
     });
-    BalanceDelta delta = ctx.poolManager.swap(ctx.poolKey, swapParams, "");
+    BalanceDelta delta = ctx.poolManager.swap(slot.key, swapParams, "");
     _settleDeltas(ctx, delta, params.payer, ctx.vault);
     return delta;
   }
