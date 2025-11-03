@@ -23,6 +23,9 @@ import { TickMath } from "@uniswap/v4-core/src/libraries/TickMath.sol";
 import { LiquidityAmounts } from "aegis-dfm/libraries/LiquidityAmounts.sol";
 import { FullMath } from "@uniswap/v4-core/src/libraries/FullMath.sol";
 import { IAegisHook } from "@solo-labs/aegis-engine/contracts/interfaces/IAegisHook.sol";
+import { IOracleManager } from "@solo-labs/aegis-engine/contracts/interfaces/IOracleManager.sol";
+import { TruncGeoOracleMulti } from "aegis-dfm/TruncGeoOracleMulti.sol";
+import { ISpot } from "aegis-dfm/interfaces/ISpot.sol";
 
 import { AegisTypes } from "./libraries/AegisTypes.sol";
 import { IAegisErrors } from "./interfaces/IAegisErrors.sol";
@@ -48,9 +51,6 @@ contract AegisDFF is ERC4626, Ownable2Step, IUnlockCallback, IAegisErrors {
 
   IAllowanceTransfer public immutable PERMIT2;
   uint256 public immutable REBALANCE_START;
-
-  // Withdraw overshoot parameters
-  uint256 public withdrawOvershootBps = 2500; // 25% overshoot by default (in bps)
 
   // ---------- Events ----------
   event PoolAdded(PoolId indexed poolId, uint8 indexed idx, PoolKey key);
@@ -82,7 +82,6 @@ contract AegisDFF is ERC4626, Ownable2Step, IUnlockCallback, IAegisErrors {
   );
   event RedeemIdleShare(address indexed owner, address indexed receiver, uint256 sharesBurned, uint256 agAmount);
   event FeesCollected(PoolId indexed poolId, uint256 amountToken0, uint256 amountToken1);
-  event DepositsToggled(bool enabled);
   error HighVolatility(int24 twapTick, int24 spotTick, uint256 threshold);
 
   constructor(
@@ -104,7 +103,9 @@ contract AegisDFF is ERC4626, Ownable2Step, IUnlockCallback, IAegisErrors {
     stor.poolManager = poolManager_;
     stor.twapPeriod = 60;
     stor.twapMaxTicks = 50;
-    stor.depositsEnabled = true;
+    stor.redeemTwapPeriod = 60;  // 1 minute TWAP
+    stor.redeemAuxTwapPeriod = 300; // 5 minute auxiliary TWAP
+    stor.redeemTwapMaxTicks = 100; // Default threshold
 
     address chosen = address(overridePermit2);
     if (chosen == address(0)) {
@@ -114,6 +115,9 @@ contract AegisDFF is ERC4626, Ownable2Step, IUnlockCallback, IAegisErrors {
 
     IERC20(address(asset_)).approve(chosen, type(uint256).max);
     PERMIT2.approve(address(asset_), address(this), type(uint160).max, type(uint48).max);
+
+    // Mint initial 1 billion shares to deployer
+    _mint(msg.sender, 1_000_000_000 * 10 ** decimals());
   }
 
   // ---------- Getters ----------
@@ -153,9 +157,19 @@ contract AegisDFF is ERC4626, Ownable2Step, IUnlockCallback, IAegisErrors {
     return _layout().twapMaxTicks;
   }
 
-  /// @notice Returns whether new deposits are currently enabled
-  function depositsEnabled() public view returns (bool) {
-    return _layout().depositsEnabled;
+  /// @notice Returns the primary TWAP period for redeem protection in seconds
+  function redeemTwapPeriod() public view returns (uint32) {
+    return _layout().redeemTwapPeriod;
+  }
+
+  /// @notice Returns the auxiliary TWAP period for redeem protection in seconds
+  function redeemAuxTwapPeriod() public view returns (uint32) {
+    return _layout().redeemAuxTwapPeriod;
+  }
+
+  /// @notice Returns the maximum allowed tick deviation for redeem TWAP protection
+  function redeemTwapMaxTicks() public view returns (uint256) {
+    return _layout().redeemTwapMaxTicks;
   }
 
   /// @notice Returns the configuration for a specific hook address
@@ -224,19 +238,18 @@ contract AegisDFF is ERC4626, Ownable2Step, IUnlockCallback, IAegisErrors {
       AegisDFFStorage.HookConfig({ allowed: true, variant: AegisTypes.HookVariant.Engine, engine: engineAddr });
   }
 
-  /// @notice Enables or disables new deposits into the vault (owner only)
-  /// @param enabled True to enable deposits, false to disable
-  function setDepositsEnabled(bool enabled) external onlyOwner {
-    _layout().depositsEnabled = enabled;
-    emit DepositsToggled(enabled);
-  }
-
-  /// @notice Configure withdraw parameters (owner only)
-  /// @param overshootBps Overshoot percentage in basis points (max 50%)
-  function setWithdrawParams(uint256 overshootBps) external onlyOwner {
-    if (overshootBps > 5000) revert InvalidBasisPoints(); // Max 50% overshoot
-
-    withdrawOvershootBps = overshootBps;
+  /// @notice Configures the TWAP-based price validation guard parameters for redeem/withdraw (owner only)
+  /// @param newTwapPeriod Primary time window in seconds for TWAP calculation (max 1200s)
+  /// @param newAuxTwapPeriod Auxiliary time window in seconds for TWAP calculation (max 1200s)
+  /// @param newMaxTicks Maximum allowed tick deviation between spot and both TWAPs (max 200)
+  function setRedeemTwapGuard(uint32 newTwapPeriod, uint32 newAuxTwapPeriod, uint256 newMaxTicks) external onlyOwner {
+    if (newTwapPeriod > 1200) revert InvalidTwapPeriod();
+    if (newAuxTwapPeriod > 1200) revert InvalidTwapPeriod();
+    if (newMaxTicks > 200) revert InvalidTickDeviation();
+    AegisDFFStorage.Layout storage stor = _layout();
+    stor.redeemTwapPeriod = newTwapPeriod;
+    stor.redeemAuxTwapPeriod = newAuxTwapPeriod;
+    stor.redeemTwapMaxTicks = newMaxTicks;
   }
 
   // ---------- Pool registry ----------
@@ -416,10 +429,10 @@ contract AegisDFF is ERC4626, Ownable2Step, IUnlockCallback, IAegisErrors {
 
   // ---------- Redemption ----------
 
-  /// @notice Redeems shares by burning proportional liquidity from all positions, returns idle AG only
-  /// @dev Does not convert pool tokens to AG, only returns the idle AG balance
+  /// @notice Redeems shares by burning proportional liquidity from all positions (2.5% fee)
+  /// @dev Does not convert pool tokens to AG, returns proportional amounts of all tokens
   /// @param shares Number of vault shares to burn
-  /// @param receiver Address to receive the AG tokens
+  /// @param receiver Address to receive the tokens
   /// @param owner Address that owns the shares
   /// @return idleAgClaimed Amount of idle AG tokens claimed
   function redeemFromPositions(uint256 shares, address receiver, address owner)
@@ -442,24 +455,22 @@ contract AegisDFF is ERC4626, Ownable2Step, IUnlockCallback, IAegisErrors {
     }
   }
 
-  /// @notice Standard ERC4626 deposit - deposits assets for vault shares
-  /// @dev Checks if deposits are enabled before allowing the deposit
+  /// @notice Standard ERC4626 deposit - DISABLED
+  /// @dev This function is permanently disabled
   /// @param assets Amount of assets to deposit
   /// @param receiver Address to receive the vault shares
   /// @return shares Number of vault shares minted
   function deposit(uint256 assets, address receiver) public override returns (uint256 shares) {
-    if (!_layout().depositsEnabled) revert DepositsDisabled();
-    return super.deposit(assets, receiver);
+    revert FunctionDisabled();
   }
 
-  /// @notice Standard ERC4626 mint - mints exact shares by depositing required assets
-  /// @dev Checks if deposits are enabled before allowing the mint
+  /// @notice Standard ERC4626 mint - DISABLED
+  /// @dev This function is permanently disabled
   /// @param shares Number of shares to mint
   /// @param receiver Address to receive the vault shares
   /// @return assets Amount of assets deposited
   function mint(uint256 shares, address receiver) public override returns (uint256 assets) {
-    if (!_layout().depositsEnabled) revert DepositsDisabled();
-    return super.mint(shares, receiver);
+    revert FunctionDisabled();
   }
 
   /// @notice Standard ERC4626 redeem - burns shares and returns AG tokens
@@ -469,7 +480,25 @@ contract AegisDFF is ERC4626, Ownable2Step, IUnlockCallback, IAegisErrors {
   /// @param owner Address that owns the shares
   /// @return assets Amount of AG tokens returned
   function redeem(uint256 shares, address receiver, address owner) public override(ERC4626) returns (uint256 assets) {
+    // Enforce TWAP guard to prevent price manipulation
+    _enforceRedeemTwapGuard();
+    
     assets = _redeemToAg(shares, receiver, owner);
+  }
+
+  /// @notice Redeem with minimum output guarantee - NO TWAP protection
+  /// @dev Overloaded function that uses minAmountOut instead of TWAP guard
+  /// @param shares Number of vault shares to burn
+  /// @param receiver Address to receive the AG tokens
+  /// @param owner Address that owns the shares
+  /// @param minAmountOut Minimum amount of AG tokens that must be received
+  /// @return assets Amount of AG tokens returned
+  function redeem(uint256 shares, address receiver, address owner, uint256 minAmountOut)
+    external
+    returns (uint256 assets)
+  {
+    assets = _redeemToAg(shares, receiver, owner);
+    if (assets < minAmountOut) revert InsufficientOutput();
   }
 
   /// @notice Calculates the total value of vault assets in AG token terms
@@ -488,20 +517,22 @@ contract AegisDFF is ERC4626, Ownable2Step, IUnlockCallback, IAegisErrors {
   function withdraw(uint256 assets, address receiver, address owner) public override(ERC4626) returns (uint256 shares) {
     if (assets == 0) revert ZeroAssets();
 
-    // Enforce max withdrawal of 1% of vault per transaction
-    uint256 maxWithdrawal = Math.mulDiv(totalAssets(), 1, 100); // 1% of total assets
-    if (assets > maxWithdrawal) revert ExcessiveWithdrawAmount();
+    // Enforce TWAP guard to prevent price manipulation
+    _enforceRedeemTwapGuard();
 
-    // Calculate shares with configurable overshoot to account for redemption inefficiency
-    shares = _calculateSharesWithOvershoot(assets);
+    // Calculate shares proportionally to total assets
+    uint256 supply = totalSupply();
+    uint256 totalAssets_ = totalAssets();
+    if (supply == 0 || totalAssets_ == 0) revert ZeroShares();
+    
+    shares = Math.mulDiv(assets, supply, totalAssets_);
+    if (shares == 0) revert ZeroShares();
 
     // Cap at available balance
     uint256 ownerBalance = balanceOf(owner);
     if (shares > ownerBalance) {
       shares = ownerBalance;
     }
-
-    if (shares == 0) revert ZeroShares();
 
     uint256 assetsOut = _redeemToAg(shares, receiver, owner);
     if (assetsOut == 0) revert NoAssetsSent();
@@ -752,26 +783,78 @@ contract AegisDFF is ERC4626, Ownable2Step, IUnlockCallback, IAegisErrors {
     return AegisDFFStorage.layout();
   }
 
-  /// @dev Calculate shares needed with fixed overshoot to account for slippage and fees
-  /// @param targetAssets The target amount of assets to withdraw
-  /// @return shares The shares needed (includes overshoot buffer)
-  function _calculateSharesWithOvershoot(uint256 targetAssets) private view returns (uint256 shares) {
-    uint256 supply = totalSupply();
-    if (supply == 0) return 0;
+  /// @dev Enforces TWAP guard for redeem/withdraw by checking all active pools
+  /// @dev Compares current tick against two TWAP timeframes to prevent manipulation
+  function _enforceRedeemTwapGuard() private view {
+    AegisDFFStorage.Layout storage stor = _layout();
+    
+    // Skip if guard is disabled (any parameter is zero)
+    if (stor.redeemTwapPeriod == 0 || stor.redeemAuxTwapPeriod == 0 || stor.redeemTwapMaxTicks == 0) {
+      return;
+    }
 
-    uint256 assets = totalAssets();
-    if (assets == 0) return 0;
+    uint8 n = stor.poolCount;
+    for (uint8 i = 0; i < n; ++i) {
+      PoolId pid = stor.poolIds[i];
+      AegisTypes.PoolSlot storage slot = stor.pools[pid];
+      if (!slot.used) continue;
 
-    // Start with linear proportion
-    shares = Math.mulDiv(targetAssets, supply, assets);
+      _checkPoolTwap(stor, pid, slot);
+    }
+  }
 
-    // Apply configurable overshoot to account for redemption inefficiency
-    uint256 overshootShares = Math.mulDiv(shares, withdrawOvershootBps, MAX_BPS);
-    shares = shares + overshootShares;
+  /// @dev Checks a single pool against both TWAP timeframes
+  function _checkPoolTwap(AegisDFFStorage.Layout storage stor, PoolId pid, AegisTypes.PoolSlot storage slot)
+    private
+    view
+  {
+    // Get TWAPs based on pool variant
+    (int24 redeemTwap, int24 auxTwap, bool success) = _getPoolTwaps(stor, slot);
+    if (!success) revert OracleUnavailable(); // Fail if oracle not available
 
-    // Cap at total supply
-    if (shares > supply) shares = supply;
+    // Get current spot tick
+    (, int24 spotTick,,) = StateLibrary.getSlot0(stor.poolManager, pid);
 
-    return shares;
+    // Validate both TWAPs against current tick
+    _validateTwapDeviation(redeemTwap, spotTick, stor.redeemTwapMaxTicks);
+    _validateTwapDeviation(auxTwap, spotTick, stor.redeemTwapMaxTicks);
+  }
+
+  /// @dev Retrieves TWAP ticks from the appropriate oracle for the pool
+  function _getPoolTwaps(AegisDFFStorage.Layout storage stor, AegisTypes.PoolSlot storage slot)
+    private
+    view
+    returns (int24 redeemTwap, int24 auxTwap, bool success)
+  {
+    if (slot.variant == AegisTypes.HookVariant.DFM) {
+      TruncGeoOracleMulti oracle = ISpot(address(slot.key.hooks)).truncGeoOracle();
+      if (address(oracle) == address(0)) return (0, 0, false);
+      
+      (redeemTwap,) = oracle.consult(slot.key, stor.redeemTwapPeriod);
+      (auxTwap,) = oracle.consult(slot.key, stor.redeemAuxTwapPeriod);
+      return (redeemTwap, auxTwap, true);
+    }
+    
+    if (slot.variant == AegisTypes.HookVariant.Engine) {
+      IOracleManager oracleManager = IAegisHook(address(slot.key.hooks)).ORACLE_MANAGER();
+      if (address(oracleManager) == address(0)) return (0, 0, false);
+      
+      (redeemTwap,) = oracleManager.consult(slot.key, stor.redeemTwapPeriod);
+      (auxTwap,) = oracleManager.consult(slot.key, stor.redeemAuxTwapPeriod);
+      return (redeemTwap, auxTwap, true);
+    }
+    
+    return (0, 0, false); // Unknown variant
+  }
+
+  /// @dev Validates that the spot tick doesn't deviate from TWAP by more than threshold
+  function _validateTwapDeviation(int24 twapTick, int24 spotTick, uint256 maxTicks) private pure {
+    int256 diff = int256(spotTick) - int256(twapTick);
+    if (diff < 0) diff = -diff;
+    uint256 deviation = uint256(diff);
+    
+    if (deviation > maxTicks) {
+      revert HighVolatility(twapTick, spotTick, maxTicks);
+    }
   }
 }

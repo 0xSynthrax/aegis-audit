@@ -26,7 +26,9 @@ library AegisDFFStorage {
     uint32 twapPeriod;
     uint256 twapMaxTicks;
     mapping(address => HookConfig) hookConfigs;
-    bool depositsEnabled;
+    uint32 redeemTwapPeriod;
+    uint32 redeemAuxTwapPeriod;
+    uint256 redeemTwapMaxTicks;
   }
 
   function layout() internal pure returns (Layout storage l) {

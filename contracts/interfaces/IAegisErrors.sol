@@ -34,5 +34,9 @@ interface IAegisErrors {
   error DepositsDisabled();
   error WithdrawConvergenceFailed();
   error InsufficientWithdrawOutput();
-  error ExcessiveWithdrawAmount();
+  error InvalidTwapPeriod();
+  error InvalidTickDeviation();
+  error FunctionDisabled();
+  error InsufficientOutput();
+  error OracleUnavailable();
 }

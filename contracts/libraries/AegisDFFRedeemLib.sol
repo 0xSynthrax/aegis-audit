@@ -17,6 +17,9 @@ import { AegisParams } from "./AegisParams.sol";
 import { AegisUnlockHandler } from "./AegisUnlockHandler.sol";
 
 import { IPoolManager } from "@uniswap/v4-core/src/interfaces/IPoolManager.sol";
+import { BalanceDelta } from "@uniswap/v4-core/src/types/BalanceDelta.sol";
+import { SwapParams } from "@uniswap/v4-core/src/types/PoolOperation.sol";
+import { TickMath } from "@uniswap/v4-core/src/libraries/TickMath.sol";
 
 /// @notice Library for handling vault share redemption operations
 /// @dev Supports both equal token distribution and conversion to AG asset
@@ -71,8 +74,8 @@ library AegisDFFRedeemLib {
     }
 
     idleAgClaimed = Math.mulDiv(agBalanceBefore, ctx.shares, ctx.supply);
-    // Apply 5% fee for redeemFromPositions
-    idleAgClaimed = (idleAgClaimed * 95) / 100;
+    // Apply 2.5% fee for redeemFromPositions
+    idleAgClaimed = (idleAgClaimed * 975) / 1000;
 
     address[] memory distributionsTokens = new address[](idleTokenCount);
     uint256[] memory distributions = new uint256[](idleTokenCount);
@@ -82,8 +85,8 @@ library AegisDFFRedeemLib {
       uint256 balance = IERC20(token).balanceOf(address(this));
       if (balance == 0) continue;
       distributions[j] = Math.mulDiv(balance, ctx.shares, ctx.supply);
-      // Apply 5% fee for redeemFromPositions
-      distributions[j] = (distributions[j] * 95) / 100;
+      // Apply 2.5% fee for redeemFromPositions
+      distributions[j] = (distributions[j] * 975) / 1000;
     }
 
     for (uint256 j = 0; j < idleTokenCount; ++j) {
@@ -198,9 +201,9 @@ library AegisDFFRedeemLib {
     uint128 engineLiquidity = AegisDFFEngineLib.ownedLiquidity(slot, pid, ctx.engineCtx);
     if (engineLiquidity == 0) return idleTokenCount;
     uint128 liquidityToBurn = _scaleLiquidity(engineLiquidity, ctx.shares, ctx.supply, false);
-    // Apply 5% fee for redeemFromPositions
+    // Apply 2.5% fee for redeemFromPositions
     if (liquidityToBurn > 0) {
-      liquidityToBurn = uint128((uint256(liquidityToBurn) * 95) / 100);
+      liquidityToBurn = uint128((uint256(liquidityToBurn) * 975) / 1000);
     }
     if (liquidityToBurn == 0) return idleTokenCount;
 
