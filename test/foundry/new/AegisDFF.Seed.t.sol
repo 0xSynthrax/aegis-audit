@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-pragma solidity ^0.8.26;
+pragma solidity ^0.8.0;
 
 import { Base_Test } from "aegis-dfm-test/revamped/Base_Test.sol";
 
@@ -26,17 +26,16 @@ import { MockERC20 } from "solmate/src/test/utils/mocks/MockERC20.sol";
 import { AegisDFF } from "../../../contracts/AegisDFF.sol";
 import { AegisTypes } from "../../../contracts/libraries/AegisTypes.sol";
 
-import { AegisEngine } from "aegis-engine/AegisEngine.sol";
-import { VaultRegistry } from "aegis-engine/VaultRegistry.sol";
-import { OracleManager } from "aegis-engine/OracleManager.sol";
-import { DynamicFeeManager } from "aegis-engine/dfm/DynamicFeeManager.sol";
-import { IPoolPolicyManager } from "aegis-engine/interfaces/dfm/IPoolPolicyManager.sol";
-import { LimitOrderManager } from "aegis-engine/LimitOrderManager.sol";
-import { VariableInterestRate } from "aegis-engine/VariableInterestRate.sol";
-import { AegisHook } from "aegis-engine/AegisHook.sol";
-import { AegisRouterV1 } from "aegis-engine/AegisRouterV1.sol";
-import { IAegisRouterV1 } from "aegis-engine/interfaces/IAegisRouterV1.sol";
-import { AegisRouterActions } from "aegis-engine/libraries/router/AegisRouterActions.sol";
+import { AegisEngine } from "@solo-labs/aegis-engine/contracts/AegisEngine.sol";
+import { VaultRegistry } from "@solo-labs/aegis-engine/contracts/VaultRegistry.sol";
+import { OracleManager } from "@solo-labs/aegis-engine/contracts/OracleManager.sol";
+import { DynamicFeeManager } from "@solo-labs/aegis-engine/contracts/DynamicFeeManager.sol";
+import { LimitOrderManager } from "@solo-labs/aegis-engine/contracts/LimitOrderManager.sol";
+import { VariableInterestRate } from "@solo-labs/aegis-engine/contracts/VariableInterestRate.sol";
+import { AegisHook } from "@solo-labs/aegis-engine/contracts/AegisHook.sol";
+import { AegisRouterV1 } from "@solo-labs/aegis-engine/contracts/AegisRouterV1.sol";
+import { IAegisRouterV1 } from "@solo-labs/aegis-engine/contracts/interfaces/IAegisRouterV1.sol";
+import { AegisRouterActions } from "@solo-labs/aegis-engine/contracts/libraries/router/AegisRouterActions.sol";
 import { IAegisErrors } from "../../../contracts/interfaces/IAegisErrors.sol";
 import { console2 } from "forge-std/console2.sol";
 
@@ -95,7 +94,7 @@ contract AegisDFFSeedTest is Base_Test {
     rateModel = new VariableInterestRate(rateParams);
 
     engineOracle = new OracleManager(manager, owner);
-    engineDfm = new DynamicFeeManager(owner, IPoolPolicyManager(address(policyManager)), engineOracle);
+    engineDfm = new DynamicFeeManager(owner, engineOracle);
 
     uint256 nonceBefore = vm.getNonce(address(this));
     address predictedEngine = computeCreateAddress(address(this), nonceBefore + 1);
@@ -133,17 +132,11 @@ contract AegisDFFSeedTest is Base_Test {
       owner,
       engineFlags,
       type(AegisHook).creationCode,
-      abi.encode(manager, engine, IPoolPolicyManager(address(policyManager)), engineOracle, engineDfm)
+      abi.encode(manager, engine, engineOracle, engineDfm, limitManager)
     );
 
     vm.startPrank(owner);
-    engineHook = new AegisHook{ salt: hookSalt }(
-      manager,
-      engine,
-      IPoolPolicyManager(address(policyManager)),
-      engineOracle,
-      engineDfm
-    );
+    engineHook = new AegisHook{ salt: hookSalt }(manager, engine, engineOracle, engineDfm, limitManager);
     vm.stopPrank();
     require(address(engineHook) == hookAddress, "engine hook mismatch");
 
@@ -283,10 +276,10 @@ contract AegisDFFSeedTest is Base_Test {
     uint128 liquidity = vault.seedPool(enginePid, SQRT_PRICE_1_1, SEED_AMOUNT, seedLower, seedUpper);
 
     assertGt(liquidity, 0, "engine pool should mint liquidity");
-    
+
     (AegisTypes.PositionInfo memory basePos, AegisTypes.PositionInfo memory limitPos) =
       vault.getPoolPositions(enginePid);
-    
+
     assertGt(basePos.liquidity, 0, "base position should have liquidity");
     assertGe(basePos.tickLower, spotTick, "seed lower should be at or above spot");
     assertEq(basePos.tickLower, seedLower, "seed lower mismatch");
@@ -309,10 +302,9 @@ contract AegisDFFSeedTest is Base_Test {
     uint128 liquidity = vault.seedPool(dfmPid, SQRT_PRICE_1_1, SEED_AMOUNT, seedLower, seedUpper);
 
     assertGt(liquidity, 0, "dfm pool should mint liquidity");
-    
-    (AegisTypes.PositionInfo memory basePos, AegisTypes.PositionInfo memory limitPos) =
-      vault.getPoolPositions(dfmPid);
-    
+
+    (AegisTypes.PositionInfo memory basePos, AegisTypes.PositionInfo memory limitPos) = vault.getPoolPositions(dfmPid);
+
     assertGt(basePos.liquidity, 0, "base position should have liquidity");
     assertGe(basePos.tickLower, spotTick, "seed lower should be at or above spot");
     assertEq(basePos.tickLower, seedLower, "seed lower mismatch");

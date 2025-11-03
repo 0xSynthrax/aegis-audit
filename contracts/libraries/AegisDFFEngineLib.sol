@@ -14,10 +14,8 @@ import { StateLibrary } from "@uniswap/v4-core/src/libraries/StateLibrary.sol";
 import { TickMath } from "@uniswap/v4-core/src/libraries/TickMath.sol";
 import { LiquidityAmounts } from "aegis-dfm/libraries/LiquidityAmounts.sol";
 import { FullMath } from "@uniswap/v4-core/src/libraries/FullMath.sol";
-
-import { IAegisEngine } from "../interfaces/IAegisEngine.sol";
-import { IAegisEngine as IAegisEngineState } from "../../dependencies/aegis-engine/contracts/interfaces/IAegisEngine.sol";
-import { AegisStateLibrary } from "../../dependencies/aegis-engine/contracts/libraries/ae/state/AegisStateLibrary.sol";
+import { IAegisEngine } from "@solo-labs/aegis-engine/contracts/interfaces/IAegisEngine.sol";
+import { AegisStateLibrary } from "@solo-labs/aegis-engine/contracts/libraries/ae/state/AegisStateLibrary.sol";
 import { AegisTypes } from "./AegisTypes.sol";
 import { AegisParams } from "./AegisParams.sol";
 import { IAegisErrors } from "../interfaces/IAegisErrors.sol";
@@ -78,7 +76,7 @@ library AegisDFFEngineLib {
     IAegisEngine engine = IAegisEngine(engineAddr);
     uint256 shareId = uint256(PoolId.unwrap(pid));
     shareBalance = engine.balanceOf(owner, shareId);
-    totalShares = AegisStateLibrary.getTotalSupply(IAegisEngineState(engineAddr), shareId);
+    totalShares = AegisStateLibrary.getTotalSupply(IAegisEngine(engineAddr), shareId);
   }
 
   /// @notice Returns the total liquidity in the engine's full-range position
@@ -158,8 +156,7 @@ library AegisDFFEngineLib {
     // If pricing or budgets make the deposit a no-op we exit early but keep the hook state untouched.
     if (liquidityMinted == 0) return (0, 0);
 
-    (uint256 spent0, uint256 spent1) =
-      _applyEngineDeposit(slot, pid, ctx, liquidityMinted, vars.engine);
+    (uint256 spent0, uint256 spent1) = _applyEngineDeposit(slot, pid, ctx, liquidityMinted, vars.engine);
 
     _validateSpend(vars, spent0, spent1);
     _settlePostDeposit(ctx.poolManager, slot.key, vars.engine, spent0, spent1);

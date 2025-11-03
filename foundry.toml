@@ -11,10 +11,12 @@ libs = ["dependencies"]
 # Cache directory
 cache_path = "cache_forge"
 
+# Minimum forge version required
+forge_version = ">=1.4.4"
+
 # Solidity compiler settings
-solc_version = "0.8.26"
-optimizer = true
-optimizer_runs = 1
+# solc_version = "0.8.26"
+optimizer = false
 bytecode_hash = "none"  # Must match hardhat.config.ts for cross-tool compatibility
 via_ir = true
 ignored_error_codes = [5574]  # Allow version pragma mismatch warnings
@@ -32,10 +34,17 @@ evm_version = "cancun"
 # Gas reports
 gas_reports = ["*"]
 
+[profile.production]
+optimizer = true
+optimizer_runs = 100
+test = "tests" # NOTE: this isn't the actual directory to any tests, we just have this here to avoid the long compilation time of the test contracts
+viaIR = true # compile viaIR to get AE below 24kB size limit for prod
+
 # Soldeer configuration
 [soldeer]
-remappings_generate = true
+remappings_generate = false
 remappings_regenerate = false
+recursive_deps = true
 
 # Formatter settings
 [fmt]
@@ -59,6 +68,10 @@ anvil = "http://127.0.0.1:8545"
 
 [dependencies]
 forge-std = "1.10.0"
-"@openzeppelin-contracts" = "5.1.0"
-"@uniswap/v4-core" = "0.0.1"
-"@uniswap/v4-periphery" = "0.0.1"
+"@openzeppelin-contracts" = "5.3.0"
+v4-core = { version = "main", git = "https://github.com/Uniswap/v4-core.git", branch = "main" }
+v4-periphery = { version = "main", git = "https://github.com/Uniswap/v4-periphery.git", branch = "main" }
+aegis-dfm = { version = "1.0.0", git = "https://github.com/labs-solo/AEGIS_DFM.git", branch = "use-soldeer" }
+"@solo-labs/aegis-engine" = { version = "1.0.0", git = "https://github.com/labs-solo/aegis-engine.git", branch = "main" }
+solmate = { version = "main", git = "https://github.com/transmissions11/solmate.git", branch = "main" }
+permit2 = { version = "main", git = "https://github.com/Uniswap/permit2.git", branch = "main" }

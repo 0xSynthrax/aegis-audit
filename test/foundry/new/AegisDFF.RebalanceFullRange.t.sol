@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-pragma solidity ^0.8.26;
+pragma solidity ^0.8.0;
 
 import { PoolIdLibrary } from "@uniswap/v4-core/src/types/PoolId.sol";
 import { Currency, CurrencyLibrary } from "@uniswap/v4-core/src/types/Currency.sol";
@@ -100,10 +100,6 @@ contract AegisDFFRebalanceFullRangeTest is AegisDFFSeedTest {
     assertGt(tailLiquidity, 0, "dfm tail liquidity missing");
   }
 
-
-
-
-
   function testFullRangeGrowthMigrateToEngineThenGrow() public {
     vm.prank(owner);
     vault.setPriceGuard(0, 0);
@@ -190,48 +186,36 @@ contract AegisDFFRebalanceFullRangeTest is AegisDFFSeedTest {
   }
 
   function _swapIntoEnginePosition(uint256 amount) internal {
-    PoolSwapTest.TestSettings memory settings =
-      PoolSwapTest.TestSettings({ takeClaims: false, settleUsingBurn: false });
+    PoolSwapTest.TestSettings memory settings = PoolSwapTest.TestSettings({ takeClaims: false, settleUsingBurn: false });
     SwapParams memory params = SwapParams({
-      zeroForOne: false,
-      amountSpecified: -int256(amount),
-      sqrtPriceLimitX96: TickMath.MAX_SQRT_PRICE - 1
+      zeroForOne: false, amountSpecified: -int256(amount), sqrtPriceLimitX96: TickMath.MAX_SQRT_PRICE - 1
     });
     vm.prank(user1);
     swapRouter.swap(engineKey, params, settings, bytes(""));
   }
 
   function _swapIntoDfmPosition(uint256 amount) internal {
-    PoolSwapTest.TestSettings memory settings =
-      PoolSwapTest.TestSettings({ takeClaims: false, settleUsingBurn: false });
+    PoolSwapTest.TestSettings memory settings = PoolSwapTest.TestSettings({ takeClaims: false, settleUsingBurn: false });
     SwapParams memory params = SwapParams({
-      zeroForOne: false,
-      amountSpecified: -int256(amount),
-      sqrtPriceLimitX96: TickMath.MAX_SQRT_PRICE - 1
+      zeroForOne: false, amountSpecified: -int256(amount), sqrtPriceLimitX96: TickMath.MAX_SQRT_PRICE - 1
     });
     vm.prank(user1);
     swapRouter.swap(poolKey, params, settings, bytes(""));
   }
 
   function _swapOutOfEnginePosition(uint256 amount) internal {
-    PoolSwapTest.TestSettings memory settings =
-      PoolSwapTest.TestSettings({ takeClaims: false, settleUsingBurn: false });
+    PoolSwapTest.TestSettings memory settings = PoolSwapTest.TestSettings({ takeClaims: false, settleUsingBurn: false });
     SwapParams memory params = SwapParams({
-      zeroForOne: true,
-      amountSpecified: -int256(amount),
-      sqrtPriceLimitX96: TickMath.MIN_SQRT_PRICE + 1
+      zeroForOne: true, amountSpecified: -int256(amount), sqrtPriceLimitX96: TickMath.MIN_SQRT_PRICE + 1
     });
     vm.prank(user1);
     swapRouter.swap(engineKey, params, settings, bytes(""));
   }
 
   function _swapOutOfDfmPosition(uint256 amount) internal {
-    PoolSwapTest.TestSettings memory settings =
-      PoolSwapTest.TestSettings({ takeClaims: false, settleUsingBurn: false });
+    PoolSwapTest.TestSettings memory settings = PoolSwapTest.TestSettings({ takeClaims: false, settleUsingBurn: false });
     SwapParams memory params = SwapParams({
-      zeroForOne: true,
-      amountSpecified: -int256(amount),
-      sqrtPriceLimitX96: TickMath.MIN_SQRT_PRICE + 1
+      zeroForOne: true, amountSpecified: -int256(amount), sqrtPriceLimitX96: TickMath.MIN_SQRT_PRICE + 1
     });
     vm.prank(user1);
     swapRouter.swap(poolKey, params, settings, bytes(""));

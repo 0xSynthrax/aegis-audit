@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-pragma solidity ^0.8.26;
+pragma solidity ^0.8.0;
 
 import { IERC20Metadata } from "@openzeppelin/contracts/token/ERC20/extensions/IERC20Metadata.sol";
 
@@ -14,7 +14,6 @@ import { PoolSwapTest } from "@uniswap/v4-core/src/test/PoolSwapTest.sol";
 import { MockERC20 } from "solmate/src/test/utils/mocks/MockERC20.sol";
 
 import { Base_Test } from "aegis-dfm-test/revamped/Base_Test.sol";
-import { Permit2 } from "permit2/src/Permit2.sol";
 
 import { console2 } from "forge-std/console2.sol";
 import { AegisDFF } from "../../../contracts/AegisDFF.sol";
@@ -27,7 +26,6 @@ contract AegisDFFTwapGuardTest is Base_Test {
   uint256 internal constant LARGE_SWAP = 5e21;
   uint256 internal constant SMALL_SWAP = 1e20;
 
-  Permit2 internal permit2Contract;
   AegisDFF internal vault;
   PoolId internal pid;
   address internal agToken;
@@ -38,9 +36,8 @@ contract AegisDFFTwapGuardTest is Base_Test {
 
     agToken = Currency.unwrap(currency0);
     blueToken = Currency.unwrap(currency1);
-    permit2Contract = new Permit2();
 
-    vault = new AegisDFF(IERC20Metadata(agToken), "Guard", permit2Contract, block.timestamp, manager);
+    vault = new AegisDFF(IERC20Metadata(agToken), "Guard", permit2, block.timestamp, manager);
     vault.setSpotHook(address(spot), true);
     vault.addPool(poolKey);
 

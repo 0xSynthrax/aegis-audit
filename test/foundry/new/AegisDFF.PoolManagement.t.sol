@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-pragma solidity ^0.8.26;
+pragma solidity ^0.8.0;
 
 import { SafeERC20 } from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import { IERC20 } from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
@@ -17,25 +17,24 @@ import { IHooks } from "@uniswap/v4-core/src/interfaces/IHooks.sol";
 import { MockERC20 } from "solmate/src/test/utils/mocks/MockERC20.sol";
 
 import { Base_Test } from "aegis-dfm-test/revamped/Base_Test.sol";
-import { Permit2 } from "permit2/src/Permit2.sol";
 
 import { console2 } from "forge-std/console2.sol";
 
-import { AegisDFF } from "../../../contracts/AegisDFF.sol";
-import { AegisTypes } from "../../../contracts/libraries/AegisTypes.sol";
-import { IAegisErrors } from "../../../contracts/interfaces/IAegisErrors.sol";
-import { IAegisHook } from "../../../contracts/interfaces/IAegisHook.sol";
-import { IAegisEngine } from "../../../contracts/interfaces/IAegisEngine.sol";
-import { IOracleManager } from "../../../contracts/interfaces/IOracleManager.sol";
+import { AegisDFF } from "contracts/AegisDFF.sol";
+import { AegisTypes } from "contracts/libraries/AegisTypes.sol";
+import { IAegisErrors } from "contracts/interfaces/IAegisErrors.sol";
+import { IAegisHook } from "@solo-labs/aegis-engine/contracts/interfaces/IAegisHook.sol";
+import { IAegisEngine } from "@solo-labs/aegis-engine/contracts/interfaces/IAegisEngine.sol";
+import { IOracleManager } from "@solo-labs/aegis-engine/contracts/interfaces/IOracleManager.sol";
 import { BalanceDelta } from "@uniswap/v4-core/src/types/BalanceDelta.sol";
 
 // Mock contract for testing bad engine hooks
-contract MockBadEngineHook is IAegisHook {
-  function AEGIS_ENGINE() external pure override returns (IAegisEngine) {
-    return IAegisEngine(address(0));  // Returns zero - invalid!
+contract MockBadEngineHook {
+  function AEGIS_ENGINE() external pure returns (IAegisEngine) {
+    return IAegisEngine(address(0)); // Returns zero - invalid!
   }
 
-  function ORACLE_MANAGER() external pure override returns (IOracleManager) {
+  function ORACLE_MANAGER() external pure returns (IOracleManager) {
     return IOracleManager(address(0));
   }
 }
@@ -48,26 +47,18 @@ contract AegisDFFPoolManagementTest is Base_Test {
   using CurrencyLibrary for Currency;
   using StateLibrary for IPoolManager;
 
-  Permit2 internal permit2Contract;
   AegisDFF internal vault;
   address internal agToken;
   address internal blueToken;
 
   function setUp() public virtual override {
-    Base_Test.setUp();  // This sets up REAL Uniswap V4 + Spot hook (includes owner)
+    Base_Test.setUp(); // This sets up REAL Uniswap V4 + Spot hook (includes owner)
     agToken = Currency.unwrap(currency0);
     blueToken = Currency.unwrap(currency1);
-    permit2Contract = new Permit2();
 
     // Deploy vault with real PoolManager
-    vault = new AegisDFF(
-      IERC20Metadata(agToken), 
-      "PoolManagement", 
-      permit2Contract, 
-      block.timestamp, 
-      manager  
-    );
-    
+    vault = new AegisDFF(IERC20Metadata(agToken), "PoolManagement", permit2, block.timestamp, manager);
+
     vault.transferOwnership(owner);
     vm.prank(owner);
     vault.acceptOwnership();
@@ -80,7 +71,7 @@ contract AegisDFFPoolManagementTest is Base_Test {
   function testSetSpotHook() public {
     // Spot hook already exists from Base_Test.setUp()
     address spotAddr = address(spot);
-    
+
     // Initially not whitelisted
     (bool allowed,,) = vault.hookConfigs(spotAddr);
     assertFalse(allowed, "spot should start disabled");
@@ -99,10 +90,10 @@ contract AegisDFFPoolManagementTest is Base_Test {
 
   function testRemoveSpotHook() public {
     address spotAddr = address(spot);
-    
+
     vm.startPrank(owner);
     vault.setSpotHook(spotAddr, true);
-    
+
     // Verify it's enabled
     (bool allowed,,) = vault.hookConfigs(spotAddr);
     assertTrue(allowed);
@@ -118,7 +109,7 @@ contract AegisDFFPoolManagementTest is Base_Test {
 
   function testRevertIfNonOwnerTriesToSetHook() public {
     address attacker = makeAddr("attacker");
-    
+
     vm.prank(attacker);
     vm.expectRevert(); // Ownable: caller is not the owner
     vault.setSpotHook(address(spot), true);
@@ -136,7 +127,7 @@ contract AegisDFFPoolManagementTest is Base_Test {
 
   function testRevertIfEngineHookMissingEngine() public {
     MockBadEngineHook badEngineHook = new MockBadEngineHook();
-    
+
     vm.prank(owner);
     vm.expectRevert(IAegisErrors.EngineMissing.selector);
     vault.setEngineHook(address(badEngineHook), true);
@@ -180,7 +171,7 @@ contract AegisDFFPoolManagementTest is Base_Test {
 
   function testRevertIfPoolHasInvalidHook() public {
     address fakeHook = makeAddr("fakeHook");
-    
+
     PoolKey memory badKey = PoolKey({
       currency0: Currency.wrap(agToken),
       currency1: Currency.wrap(blueToken),
@@ -214,7 +205,7 @@ contract AegisDFFPoolManagementTest is Base_Test {
 
   function testCannotAddPoolAfterHookRemoved() public {
     vm.startPrank(owner);
-    
+
     // Whitelist and add pool
     vault.setSpotHook(address(spot), true);
     vault.addPool(poolKey);
@@ -225,7 +216,7 @@ contract AegisDFFPoolManagementTest is Base_Test {
     // Try to add another pool with the same hook
     MockERC20 token2 = new MockERC20("Token2", "TK2", 18);
     PoolKey memory key2 = _createPoolKey(agToken, address(token2), 60);
-    
+
     vm.expectRevert(IAegisErrors.HookNotAllowed.selector);
     vault.addPool(key2);
 
@@ -288,7 +279,7 @@ contract AegisDFFPoolManagementTest is Base_Test {
 
     // Add 5 pools (the maximum)
     vault.addPool(poolKey);
-    
+
     MockERC20 token2 = new MockERC20("Token2", "TK2", 18);
     MockERC20 token3 = new MockERC20("Token3", "TK3", 18);
     MockERC20 token4 = new MockERC20("Token4", "TK4", 18);
@@ -326,7 +317,7 @@ contract AegisDFFPoolManagementTest is Base_Test {
     vault.removePool(pid, false);
 
     assertEq(vault.poolCount(), 0, "pool count should be 0");
-    
+
     // Verify pool is removed
     AegisTypes.PoolSlot memory slot = vault.pools(pid);
     assertFalse(slot.used, "pool should not be used");
@@ -342,10 +333,10 @@ contract AegisDFFPoolManagementTest is Base_Test {
 
     // Add 3 pools
     (PoolId pid1,) = vault.addPool(poolKey);
-    
+
     MockERC20 token2 = new MockERC20("Token2", "TK2", 18);
     MockERC20 token3 = new MockERC20("Token3", "TK3", 18);
-    
+
     (PoolId pid2,) = vault.addPool(_createPoolKey(agToken, address(token2), 60));
     (PoolId pid3,) = vault.addPool(_createPoolKey(agToken, address(token3), 60));
 
@@ -358,7 +349,7 @@ contract AegisDFFPoolManagementTest is Base_Test {
     vault.removePool(pid2, false);
 
     assertEq(vault.poolCount(), 2);
-    
+
     // Verify array reordering
     (PoolId[] memory ids,) = vault.listActivePools();
     assertEq(ids.length, 2);
@@ -389,7 +380,7 @@ contract AegisDFFPoolManagementTest is Base_Test {
     vault.setSpotHook(address(spot), true);
 
     (PoolId pid1,) = vault.addPool(poolKey);
-    
+
     MockERC20 token2 = new MockERC20("Token2", "TK2", 18);
     (PoolId pid2,) = vault.addPool(_createPoolKey(agToken, address(token2), 60));
 
@@ -436,7 +427,7 @@ contract AegisDFFPoolManagementTest is Base_Test {
     int24 tickSpacing = poolKey.tickSpacing;
     int24 tickLower = (TickMath.MIN_TICK / tickSpacing) * tickSpacing;
     int24 tickUpper = (TickMath.MAX_TICK / tickSpacing) * tickSpacing;
-    
+
     uint160 sqrtPrice = TickMath.getSqrtPriceAtTick(0);
     vault.seedPool(pid, sqrtPrice, 1e18, tickLower, tickUpper);
 
@@ -481,7 +472,7 @@ contract AegisDFFPoolManagementTest is Base_Test {
 
   function testApprovePermit2Token() public {
     MockERC20 newToken = new MockERC20("NewToken", "NEW", 18);
-    
+
     vm.prank(owner);
     vault.approvePermit2Token(address(newToken), type(uint160).max, type(uint48).max);
 
@@ -494,24 +485,18 @@ contract AegisDFFPoolManagementTest is Base_Test {
   // Helper Functions
   // ========================================
 
-  function _createPoolKey(address token0, address token1, int24 tickSpacing) 
-    internal 
-    view 
-    returns (PoolKey memory) 
-  {
+  function _createPoolKey(address token0, address token1, int24 tickSpacing) internal view returns (PoolKey memory) {
     // Ensure correct token ordering
-    (Currency c0, Currency c1) = token0 < token1 
-      ? (Currency.wrap(token0), Currency.wrap(token1))
-      : (Currency.wrap(token1), Currency.wrap(token0));
+    (Currency c0, Currency c1) =
+      token0 < token1 ? (Currency.wrap(token0), Currency.wrap(token1)) : (Currency.wrap(token1), Currency.wrap(token0));
 
     return PoolKey({
       currency0: c0,
       currency1: c1,
       fee: LPFeeLibrary.DYNAMIC_FEE_FLAG,
       tickSpacing: tickSpacing,
-      hooks: IHooks(address(spot))  // Use real Spot hook
+      hooks: IHooks(address(spot)) // Use real Spot hook
     });
   }
 }
-
 

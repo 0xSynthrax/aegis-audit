@@ -104,11 +104,7 @@ library AegisDFFLiquidityLib {
     if (!slot.used) revert IAegisErrors.UnknownPool();
     if (slot.variant == AegisTypes.HookVariant.Engine) {
       EngineRangeConfig memory config = EngineRangeConfig({
-        baseLower: baseLower,
-        baseUpper: baseUpper,
-        limitLower: limitLower,
-        limitUpper: limitUpper,
-        agBudget: agBudget
+        baseLower: baseLower, baseUpper: baseUpper, limitLower: limitLower, limitUpper: limitUpper, agBudget: agBudget
       });
       return _mintEngineRange(slot, pid, config, engineCtx, manager);
     }
@@ -159,7 +155,7 @@ library AegisDFFLiquidityLib {
     if (address(manager) == address(0)) revert IAegisErrors.PoolManagerNotSet();
     AegisTypes.PoolSlot storage slot = stor.pools[pid];
     if (!slot.used) revert IAegisErrors.UnknownPool();
-    
+
     bytes memory payload = AegisParams.encodeRebalance(
       AegisParams.RebalanceParams({
         pid: pid,
@@ -206,8 +202,7 @@ library AegisDFFLiquidityLib {
 
     if (limitEnabled) {
       // The tail consumes whatever AG is left after topping up the base leg.
-      (limitLiquidity,) =
-        _mintEngineTail(manager, slot, pid, config.limitLower, config.limitUpper, remainingBudget);
+      (limitLiquidity,) = _mintEngineTail(manager, slot, pid, config.limitLower, config.limitUpper, remainingBudget);
     }
 
     return (baseLiquidity, limitLiquidity);

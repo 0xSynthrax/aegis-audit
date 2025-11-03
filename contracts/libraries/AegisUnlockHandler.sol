@@ -54,10 +54,7 @@ library AegisUnlockHandler {
     bytes calldata data,
     AegisDFFUnlockExecutor.CallbackContext memory ctx,
     AegisTypes.PoolSlot storage slot
-  )
-    internal
-    returns (bytes memory)
-  {
+  ) internal returns (bytes memory) {
     AegisParams.Action action = AegisParams.peekAction(data);
     if (action == AegisParams.Action.SeedBase) {
       return abi.encode(_handleSeed(slot, ctx, data));
@@ -101,7 +98,7 @@ library AegisUnlockHandler {
     // Step 1: Decode the seed parameters from the callback data
     // Contains: amountAg (AG tokens to spend), tickLower/tickUpper (price range), sqrtPriceX96 (initial price if pool uninitialized)
     AegisParams.SeedParams memory params = AegisParams.decodeSeed(data);
-    
+
     // Step 2: Validate that tick range is valid (lower must be less than upper)
     if (params.tickLower >= params.tickUpper) revert TickOrder();
 
@@ -114,13 +111,13 @@ library AegisUnlockHandler {
     // First attempt: Try single-sided liquidity (only AG tokens, no paired token)
     // This works when the price range is entirely above or below current price
     uint128 liquidity = _computeLiquidityForSingleSide(ctx, params.tickLower, params.tickUpper, params.amountAg);
-    
+
     // If single-sided fails (returns 0), try dual-sided approach
     // This uses both AG and any available paired tokens the vault holds
     if (liquidity == 0) {
       liquidity = _computeDualSidedSeedLiquidity(ctx, params);
     }
-    
+
     // If still no liquidity can be minted, the seed operation fails
     if (liquidity == 0) revert ZeroLiquidity();
 
@@ -134,24 +131,24 @@ library AegisUnlockHandler {
     // The liquidity value might differ slightly due to rounding in Uniswap math
     uint128 storedLiquidity =
       _currentLiquidity(ctx.poolManager, ctx.poolId, ctx.vault, params.tickLower, params.tickUpper, params.salt);
-    
+
     // Step 7: Update the pool's base position in storage
     // posBase = the main position for this pool (as opposed to posLimit which is the tail)
     // This mirrors the on-chain Uniswap position in our vault's accounting
     slot.posBase = AegisTypes.PositionInfo({
-      tickLower: params.tickLower, 
-      tickUpper: params.tickUpper, 
-      liquidity: storedLiquidity,  // Use actual on-chain liquidity, not calculated
+      tickLower: params.tickLower,
+      tickUpper: params.tickUpper,
+      liquidity: storedLiquidity, // Use actual on-chain liquidity, not calculated
       salt: params.salt
     });
 
     // Step 8: Return the results
     result = SeedResult({
-      agSpent: agSpent,              // How much AG was actually spent
-      liquidity: storedLiquidity,    // How much liquidity was minted
-      tickLower: params.tickLower,   // Lower bound of price range
-      tickUpper: params.tickUpper,   // Upper bound of price range
-      salt: params.salt              // Salt for position identification
+      agSpent: agSpent, // How much AG was actually spent
+      liquidity: storedLiquidity, // How much liquidity was minted
+      tickLower: params.tickLower, // Lower bound of price range
+      tickUpper: params.tickUpper, // Upper bound of price range
+      salt: params.salt // Salt for position identification
     });
   }
 
@@ -166,16 +163,11 @@ library AegisUnlockHandler {
   ) private returns (uint128 liquidityMinted, uint256 agSpent) {
     // Decode deposit parameters (AG budget, other token budget)
     AegisParams.EngineDepositParams memory params = AegisParams.decodeEngineDeposit(data);
-    
+
     // Build engine context with pool manager, AG token, and vault address
-    AegisDFFEngineLib.EngineContext memory engineCtx = AegisDFFEngineLib.EngineContext({
-      poolManager: ctx.poolManager,
-      asset: ctx.agToken,
-      vault: ctx.vault
-    });
-    return AegisDFFEngineLib.depositFullRangeUnlocked(
-      slot, params.pid, engineCtx, params.agBudget, params.otherBudget
-    );
+    AegisDFFEngineLib.EngineContext memory engineCtx =
+      AegisDFFEngineLib.EngineContext({ poolManager: ctx.poolManager, asset: ctx.agToken, vault: ctx.vault });
+    return AegisDFFEngineLib.depositFullRangeUnlocked(slot, params.pid, engineCtx, params.agBudget, params.otherBudget);
   }
 
   function _handleEngineWithdraw(
@@ -184,11 +176,8 @@ library AegisUnlockHandler {
     bytes calldata data
   ) private returns (uint256 amount0, uint256 amount1) {
     AegisParams.EngineWithdrawParams memory params = AegisParams.decodeEngineWithdraw(data);
-    AegisDFFEngineLib.EngineContext memory engineCtx = AegisDFFEngineLib.EngineContext({
-      poolManager: ctx.poolManager,
-      asset: ctx.agToken,
-      vault: ctx.vault
-    });
+    AegisDFFEngineLib.EngineContext memory engineCtx =
+      AegisDFFEngineLib.EngineContext({ poolManager: ctx.poolManager, asset: ctx.agToken, vault: ctx.vault });
     return AegisDFFEngineLib.withdrawToUnlocked(slot, params.pid, engineCtx, params.liquidity, params.recipient);
   }
 
@@ -200,7 +189,7 @@ library AegisUnlockHandler {
     bytes calldata data
   ) private {
     AegisParams.DismantleParams memory params = AegisParams.decodeDismantle(data);
-    
+
     // Sanity check: ensure we're dismantling the correct pool
     if (PoolId.unwrap(params.pid) != PoolId.unwrap(ctx.poolId)) {
       revert UnsupportedAction(AegisParams.Action.DismantlePositions);
@@ -212,11 +201,8 @@ library AegisUnlockHandler {
 
     // For engine pools, also withdraw all engine shares back to vault
     if (slot.variant == AegisTypes.HookVariant.Engine) {
-      AegisDFFEngineLib.EngineContext memory engineCtx = AegisDFFEngineLib.EngineContext({
-        poolManager: ctx.poolManager,
-        asset: ctx.agToken,
-        vault: ctx.vault
-      });
+      AegisDFFEngineLib.EngineContext memory engineCtx =
+        AegisDFFEngineLib.EngineContext({ poolManager: ctx.poolManager, asset: ctx.agToken, vault: ctx.vault });
       uint128 engineLiquidity = AegisDFFEngineLib.ownedLiquidity(slot, ctx.poolId, engineCtx);
       if (engineLiquidity > 0) {
         AegisDFFEngineLib.withdrawToUnlocked(slot, ctx.poolId, engineCtx, engineLiquidity, ctx.vault);
@@ -251,7 +237,7 @@ library AegisUnlockHandler {
         ctx, slot.posBase, params.base.tickLower, params.base.tickUpper, params.base.salt, remainingBudget
       );
       remainingBudget -= spent;
-      
+
       // Update storage with new position info, reading actual liquidity from blockchain
       slot.posBase = AegisTypes.PositionInfo({
         tickLower: params.base.tickLower,
@@ -272,7 +258,7 @@ library AegisUnlockHandler {
         ctx, slot.posLimit, params.limit.tickLower, params.limit.tickUpper, params.limit.salt, remainingBudget
       );
       remainingBudget -= spent;
-      
+
       // Update storage with new limit position
       slot.posLimit = AegisTypes.PositionInfo({
         tickLower: params.limit.tickLower,
@@ -303,7 +289,7 @@ library AegisUnlockHandler {
     // - tick: The current tick corresponding to the price
     // If sqrtPriceX96 is 0, the pool has never been initialized
     (uint160 sqrtPriceX96,,,) = StateLibrary.getSlot0(ctx.poolManager, ctx.poolId);
-    
+
     // Step 2: If pool is already initialized (has a price), nothing to do
     // Early return - pool is ready to accept liquidity
     if (sqrtPriceX96 != 0) return;
@@ -312,13 +298,13 @@ library AegisUnlockHandler {
     // Check if caller provided an initial price (sqrtPriceX96IfNeeded parameter)
     // If they didn't provide one (value is 0), we can't initialize - revert
     if (params.sqrtPriceX96IfNeeded == 0) revert PoolNotInitialized();
-    
+
     // Step 4: Initialize the pool with the provided starting price
     // poolManager.initialize() sets the pool's initial price and returns the aligned tick
     // The aligned tick is adjusted to match the pool's tickSpacing
     // Example: If tickSpacing = 60 and price corresponds to tick 123, aligned might be 120
     int24 aligned = ctx.poolManager.initialize(ctx.poolKey, params.sqrtPriceX96IfNeeded);
-    
+
     // Step 5: Store the aligned tick in our pool slot for future reference
     // This can be useful for understanding the exact tick the pool was initialized at
     slot.alignedTick = aligned;
@@ -381,17 +367,17 @@ library AegisUnlockHandler {
 
     // Step 3: Mint the new position with calculated liquidity
     ModifyLiquidityParams memory add = ModifyLiquidityParams({
-      tickLower: tickLower, 
-      tickUpper: tickUpper, 
+      tickLower: tickLower,
+      tickUpper: tickUpper,
       liquidityDelta: int256(uint256(liquidity)), // Positive = mint
       salt: salt
     });
     (BalanceDelta delta,) = ctx.poolManager.modifyLiquidity(ctx.poolKey, add, "");
-    
+
     // Step 4: Settle the mint - transfer tokens from vault to pool
     // positiveRecipient = address(0) means we're paying (negative delta)
     (uint256 paid0, uint256 paid1,,) = _settleDeltas(ctx, delta, ctx.vault, address(0));
-    
+
     // Return the AG amount spent (which token is AG depends on pool ordering)
     agSpent = ctx.agIsToken0 ? paid0 : paid1;
   }
@@ -428,9 +414,8 @@ library AegisUnlockHandler {
     private
     returns (uint256 amountToken0, uint256 amountToken1)
   {
-    ModifyLiquidityParams memory mods = ModifyLiquidityParams({
-      tickLower: pos.tickLower, tickUpper: pos.tickUpper, liquidityDelta: 0, salt: pos.salt
-    });
+    ModifyLiquidityParams memory mods =
+      ModifyLiquidityParams({ tickLower: pos.tickLower, tickUpper: pos.tickUpper, liquidityDelta: 0, salt: pos.salt });
     (BalanceDelta delta, BalanceDelta fees) = ctx.poolManager.modifyLiquidity(ctx.poolKey, mods, "");
     (,, uint256 received0, uint256 received1) = _settleDeltas(ctx, delta + fees, ctx.vault, ctx.vault);
     amountToken0 = received0;
@@ -533,23 +518,18 @@ library AegisUnlockHandler {
     // Decode rebalance parameters and initialize local state variables
     AegisParams.RebalanceParams memory params = AegisParams.decodeRebalance(data);
     RebalanceLocals memory vars = _initRebalanceLocals(slot, ctx);
-    
+
     // Check if current base position is already full-range (for DFM pools)
-    bool baseIsFullRange =
-      slot.posBase.liquidity > 0
-        && slot.posBase.tickLower == vars.fullLower
-        && slot.posBase.tickUpper == vars.fullUpper;
+    bool baseIsFullRange = slot.posBase.liquidity > 0 && slot.posBase.tickLower == vars.fullLower
+      && slot.posBase.tickUpper == vars.fullUpper;
 
     // === PHASE 1: Determine if we should keep existing base position ===
-    
+
     // For Engine pools: check if vault already has shares in the engine's full-range position
     // If yes, we'll ADD to this position rather than replace it
     if (vars.engineVariant) {
-      AegisDFFEngineLib.EngineContext memory engineCtxCheck = AegisDFFEngineLib.EngineContext({
-        poolManager: ctx.poolManager,
-        asset: ctx.agToken,
-        vault: ctx.vault
-      });
+      AegisDFFEngineLib.EngineContext memory engineCtxCheck =
+        AegisDFFEngineLib.EngineContext({ poolManager: ctx.poolManager, asset: ctx.agToken, vault: ctx.vault });
       // Query the vault's full liquidity in the engine
       uint128 engineBase = AegisDFFEngineLib.ownedLiquidity(slot, ctx.poolId, engineCtxCheck);
       if (engineBase > 0) {
@@ -574,7 +554,7 @@ library AegisUnlockHandler {
     }
 
     // === PHASE 2: Close existing tail position and collect tokens ===
-    
+
     // Burn the existing tail/limit position (and non-full-range base for DFM pools)
     // This frees up tokens that we can redeploy. For Engine pools, the base position
     // (held as shares) is NOT burned here.
@@ -591,7 +571,7 @@ library AegisUnlockHandler {
     console2.log("  [Rebalance] vaultOtherAfterBurn", vaultOtherAfterBurn);
 
     // === PHASE 3: Prepare budgets for base position deployment ===
-    
+
     // Scale AG and other token budgets proportionally based on current pool price
     // This ensures we don't try to mint more liquidity than both tokens can support
     uint256 agBudgetForBase = tailAgBudget;
@@ -602,7 +582,7 @@ library AegisUnlockHandler {
     console2.log("  [Rebalance] otherBudgetForBase (scaled)", otherBudgetForBase);
 
     // === PHASE 4: Mint or update base position ===
-    
+
     // Caller explicitly requested a base-leg refresh, so route to the mint helpers.
     if (params.base.enabled) {
       // Mint base position (routes to Engine or DFM-specific handler)
@@ -632,7 +612,7 @@ library AegisUnlockHandler {
     }
 
     // === PHASE 5: Deploy tail position with remaining tokens ===
-    
+
     // Check remaining balances after base deployment
     // For AG: use only what came from burned tail minus what was consumed by base
     uint256 vaultAgBeforeTail = tailAgBudget - result.agSpent;
@@ -660,7 +640,6 @@ library AegisUnlockHandler {
       tailOtherSpent = 0;
     }
     result.agSpent += tailAgSpent;
-
   }
 
   /// @dev Collects fees from a position without burning liquidity
@@ -685,8 +664,7 @@ library AegisUnlockHandler {
     console2.log("    [BurnTail] tailAmount0 returned", tailAmount0);
     console2.log("    [BurnTail] tailAmount1 returned", tailAmount1);
     if (tailAmount0 > 0 || tailAmount1 > 0) {
-      (uint256 tailAgReturned, uint256 tailOtherReturned) =
-        _toAgAndOther(vars.agIsToken0, tailAmount0, tailAmount1);
+      (uint256 tailAgReturned, uint256 tailOtherReturned) = _toAgAndOther(vars.agIsToken0, tailAmount0, tailAmount1);
       console2.log("    [BurnTail] tailAg", tailAgReturned);
       console2.log("    [BurnTail] tailOther", tailOtherReturned);
       tailAg += tailAgReturned;
@@ -739,12 +717,9 @@ library AegisUnlockHandler {
   ) private returns (uint256 agSpent, uint128 baseLiquidity) {
     console2.log("    [Engine Base] agBudget", agBudget);
     console2.log("    [Engine Base] otherBudget", otherBudget);
-    
-    AegisDFFEngineLib.EngineContext memory engineCtx = AegisDFFEngineLib.EngineContext({
-      poolManager: ctx.poolManager,
-      asset: ctx.agToken,
-      vault: ctx.vault
-    });
+
+    AegisDFFEngineLib.EngineContext memory engineCtx =
+      AegisDFFEngineLib.EngineContext({ poolManager: ctx.poolManager, asset: ctx.agToken, vault: ctx.vault });
 
     if (vars.keepBase) {
       console2.log("    [Engine Base] keepBase=true, existingBaseLiquidity", vars.existingBaseLiquidity);
@@ -790,7 +765,7 @@ library AegisUnlockHandler {
   ) private returns (uint256 agSpent, uint128 baseLiquidity) {
     console2.log("    [DFM Base] agBudget", agBudget);
     console2.log("    [DFM Base] otherBudget", otherBudget);
-    
+
     bytes32 salt = vars.baseSalt;
     if (salt == bytes32(0)) {
       salt = params.base.salt;
@@ -800,7 +775,8 @@ library AegisUnlockHandler {
       console2.log("    [DFM Base] keepBase=true, existingBaseLiquidity", vars.existingBaseLiquidity);
       baseLiquidity = vars.existingBaseLiquidity;
       if (baseLiquidity == 0) {
-        slot.posBase = AegisTypes.PositionInfo({ tickLower: vars.fullLower, tickUpper: vars.fullUpper, liquidity: 0, salt: salt });
+        slot.posBase =
+          AegisTypes.PositionInfo({ tickLower: vars.fullLower, tickUpper: vars.fullUpper, liquidity: 0, salt: salt });
         return (0, 0);
       }
       if (agBudget > 0 && otherBudget > 0) {
@@ -823,10 +799,7 @@ library AegisUnlockHandler {
         console2.log("    [DFM Base] agBudget or otherBudget is 0, skipping additional mint");
       }
       slot.posBase = AegisTypes.PositionInfo({
-        tickLower: vars.fullLower,
-        tickUpper: vars.fullUpper,
-        liquidity: baseLiquidity,
-        salt: salt
+        tickLower: vars.fullLower, tickUpper: vars.fullUpper, liquidity: baseLiquidity, salt: salt
       });
       return (agSpent, baseLiquidity);
     }
@@ -837,8 +810,9 @@ library AegisUnlockHandler {
     }
 
     (uint256 amount0New, uint256 amount1New) = _toTokenAmounts(ctx.agIsToken0, agBudget, otherBudget);
-    uint128 liquidity =
-      LiquidityAmounts.getLiquidityForAmounts(vars.sqrtPriceX96, vars.sqrtLower, vars.sqrtUpper, amount0New, amount1New);
+    uint128 liquidity = LiquidityAmounts.getLiquidityForAmounts(
+      vars.sqrtPriceX96, vars.sqrtLower, vars.sqrtUpper, amount0New, amount1New
+    );
     if (liquidity == 0) {
       slot.posBase = AegisTypes.PositionInfo({ tickLower: 0, tickUpper: 0, liquidity: 0, salt: bytes32(0) });
       return (0, 0);
@@ -846,10 +820,7 @@ library AegisUnlockHandler {
 
     agSpent = _supplyFullRangeLiquidity(ctx, liquidity, vars.fullLower, vars.fullUpper, salt);
     slot.posBase = AegisTypes.PositionInfo({
-      tickLower: vars.fullLower,
-      tickUpper: vars.fullUpper,
-      liquidity: liquidity,
-      salt: salt
+      tickLower: vars.fullLower, tickUpper: vars.fullUpper, liquidity: liquidity, salt: salt
     });
     baseLiquidity = liquidity;
     return (agSpent, baseLiquidity);
@@ -954,7 +925,8 @@ library AegisUnlockHandler {
     returns (uint256 amount0)
   {
     if (sqrtPriceAX96 > sqrtPriceBX96) (sqrtPriceAX96, sqrtPriceBX96) = (sqrtPriceBX96, sqrtPriceAX96);
-    amount0 = FullMath.mulDiv(uint256(liquidity) << FixedPoint96.RESOLUTION, sqrtPriceBX96 - sqrtPriceAX96, sqrtPriceBX96);
+    amount0 =
+      FullMath.mulDiv(uint256(liquidity) << FixedPoint96.RESOLUTION, sqrtPriceBX96 - sqrtPriceAX96, sqrtPriceBX96);
     amount0 = amount0 / sqrtPriceAX96;
   }
 
@@ -1104,10 +1076,7 @@ library AegisUnlockHandler {
     address payer,
     address positiveRecipient
   ) private returns (uint256 paid0, uint256 paid1, uint256 received0, uint256 received1) {
-    DeltaAmounts memory amounts = DeltaAmounts({
-      amount0: delta.amount0(),
-      amount1: delta.amount1()
-    });
+    DeltaAmounts memory amounts = DeltaAmounts({ amount0: delta.amount0(), amount1: delta.amount1() });
 
     (paid0, received0) = _settleCurrency(ctx, ctx.currency0, amounts.amount0, payer, positiveRecipient, true);
     (paid1, received1) = _settleCurrency(ctx, ctx.currency1, amounts.amount1, payer, positiveRecipient, false);
@@ -1178,19 +1147,20 @@ library AegisUnlockHandler {
     return _buildConvertedResult(ctx, settlement);
   }
 
-  function _buildInKindResult(
-    AegisDFFUnlockExecutor.CallbackContext memory ctx,
-    Settlement memory settlement
-  ) private pure returns (WithdrawResult memory result) {
+  function _buildInKindResult(AegisDFFUnlockExecutor.CallbackContext memory ctx, Settlement memory settlement)
+    private
+    pure
+    returns (WithdrawResult memory result)
+  {
     result.amountToken0 = settlement.received0;
     result.amountToken1 = settlement.received1;
     result.amountAg = ctx.agIsToken0 ? settlement.received0 : settlement.received1;
   }
 
-  function _buildConvertedResult(
-    AegisDFFUnlockExecutor.CallbackContext memory ctx,
-    Settlement memory settlement
-  ) private returns (WithdrawResult memory result) {
+  function _buildConvertedResult(AegisDFFUnlockExecutor.CallbackContext memory ctx, Settlement memory settlement)
+    private
+    returns (WithdrawResult memory result)
+  {
     uint256 agRealized = ctx.agIsToken0 ? settlement.received0 : settlement.received1;
     uint256 nonAgRealized = ctx.agIsToken0 ? settlement.received1 : settlement.received0;
     if (nonAgRealized > 0) {
@@ -1224,13 +1194,11 @@ library AegisUnlockHandler {
     vars.sqrtUpper = TickMath.getSqrtPriceAtTick(vars.fullUpper);
   }
 
-
-  function _scaleAgAndOtherBudgets(
-    uint256 agBudget,
-    uint256 otherAvailable,
-    uint160 sqrtPriceX96,
-    bool agIsToken0
-  ) private pure returns (uint256 scaledAg, uint256 scaledOther) {
+  function _scaleAgAndOtherBudgets(uint256 agBudget, uint256 otherAvailable, uint160 sqrtPriceX96, bool agIsToken0)
+    private
+    pure
+    returns (uint256 scaledAg, uint256 scaledOther)
+  {
     if (agBudget == 0 || otherAvailable == 0) {
       return (0, 0);
     }
@@ -1248,7 +1216,8 @@ library AegisUnlockHandler {
     }
     if (otherNeeded > otherAvailable) {
       scaledOther = otherAvailable;
-      scaledAg = agIsToken0 ? FullMath.mulDiv(scaledOther, q192, priceX192) : FullMath.mulDiv(scaledOther, priceX192, q192);
+      scaledAg =
+        agIsToken0 ? FullMath.mulDiv(scaledOther, q192, priceX192) : FullMath.mulDiv(scaledOther, priceX192, q192);
       if (scaledAg == 0 && scaledOther > 0) {
         scaledAg = 1;
       }
@@ -1359,10 +1328,7 @@ library AegisUnlockHandler {
     }
 
     ModifyLiquidityParams memory tailParams = ModifyLiquidityParams({
-      tickLower: plan.tickLower,
-      tickUpper: plan.tickUpper,
-      liquidityDelta: int256(uint256(liquidity)),
-      salt: plan.salt
+      tickLower: plan.tickLower, tickUpper: plan.tickUpper, liquidityDelta: int256(uint256(liquidity)), salt: plan.salt
     });
     (BalanceDelta tailDelta,) = ctx.poolManager.modifyLiquidity(ctx.poolKey, tailParams, "");
     (uint256 paid0, uint256 paid1,,) = _settleDeltas(ctx, tailDelta, ctx.vault, address(0));
@@ -1372,7 +1338,6 @@ library AegisUnlockHandler {
       tickLower: plan.tickLower, tickUpper: plan.tickUpper, liquidity: liquidity, salt: plan.salt
     });
   }
-
 
   function _toAgAndOther(bool agIsToken0, uint256 amount0, uint256 amount1)
     private
@@ -1402,6 +1367,4 @@ library AegisUnlockHandler {
     }
   }
 }
-
-
 

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-pragma solidity ^0.8.26;
+pragma solidity ^0.8.0;
 
 import { TickMath } from "@uniswap/v4-core/src/libraries/TickMath.sol";
 import { StateLibrary } from "@uniswap/v4-core/src/libraries/StateLibrary.sol";
@@ -30,8 +30,7 @@ contract AegisDFFMintArbitraryRangeTest is AegisDFFSeedTest {
     int24 baseUpper = 3 * spacing;
 
     vm.prank(owner);
-    (uint128 baseLiq, uint128 limitLiq) =
-      vault.mintArbitraryRange(dfmPid, baseLower, baseUpper, 0, 0, 5e23);
+    (uint128 baseLiq, uint128 limitLiq) = vault.mintArbitraryRange(dfmPid, baseLower, baseUpper, 0, 0, 5e23);
 
     assertGt(baseLiq, 0, "DFM base liquidity should be minted");
     assertEq(limitLiq, 0, "DFM limit liquidity should remain disabled");
