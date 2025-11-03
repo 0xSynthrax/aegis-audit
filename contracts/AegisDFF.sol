@@ -11,6 +11,7 @@ import { ERC4626 } from "@openzeppelin/contracts/token/ERC20/extensions/ERC4626.
 import { Ownable } from "@openzeppelin/contracts/access/Ownable.sol";
 import { Ownable2Step } from "@openzeppelin/contracts/access/Ownable2Step.sol";
 import { IERC721Receiver } from "@openzeppelin/contracts/token/ERC721/IERC721Receiver.sol";
+import { ReentrancyGuard } from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 
 import { IAllowanceTransfer } from "permit2/src/interfaces/IAllowanceTransfer.sol";
 
@@ -44,7 +45,7 @@ import { AegisUnlockHandler } from "./libraries/AegisUnlockHandler.sol";
 
 /// @title AegisDFF
 /// @notice Simplified vault that manages Uniswap v4 positions directly via unlock callbacks
-contract AegisDFF is ERC4626, Ownable2Step, IUnlockCallback, IAegisErrors, IERC721Receiver {
+contract AegisDFF is ERC4626, Ownable2Step, IUnlockCallback, IAegisErrors, IERC721Receiver, ReentrancyGuard {
   using PoolIdLibrary for PoolKey;
   using CurrencyLibrary for Currency;
   using SafeERC20 for IERC20;
@@ -510,6 +511,7 @@ contract AegisDFF is ERC4626, Ownable2Step, IUnlockCallback, IAegisErrors, IERC7
   /// @return idleAgClaimed Amount of idle AG tokens claimed (after 2.5% fee deduction)
   function redeemFromPositions(uint256 shares, address receiver, address owner)
     external
+    nonReentrant
     returns (uint256 idleAgClaimed)
   {
     if (receiver == address(0)) revert InvalidReceiver();
@@ -556,7 +558,12 @@ contract AegisDFF is ERC4626, Ownable2Step, IUnlockCallback, IAegisErrors, IERC7
   /// @param receiver Address to receive the AG tokens
   /// @param owner Address that owns the shares
   /// @return assets Amount of AG tokens returned (no fee deduction)
-  function redeem(uint256 shares, address receiver, address owner) public override(ERC4626) returns (uint256 assets) {
+  function redeem(uint256 shares, address receiver, address owner)
+    public
+    override(ERC4626)
+    nonReentrant
+    returns (uint256 assets)
+  {
     // Enforce TWAP guard to prevent price manipulation
     _enforceRedeemTwapGuard();
     
@@ -572,6 +579,7 @@ contract AegisDFF is ERC4626, Ownable2Step, IUnlockCallback, IAegisErrors, IERC7
   /// @return assets Amount of AG tokens returned
   function redeem(uint256 shares, address receiver, address owner, uint256 minAmountOut)
     external
+    nonReentrant
     returns (uint256 assets)
   {
     assets = _redeemToAg(shares, receiver, owner);
@@ -591,7 +599,12 @@ contract AegisDFF is ERC4626, Ownable2Step, IUnlockCallback, IAegisErrors, IERC7
   /// @param receiver Address to receive the AG tokens
   /// @param owner Address that owns the shares
   /// @return shares Total number of vault shares burned
-  function withdraw(uint256 assets, address receiver, address owner) public override(ERC4626) returns (uint256 shares) {
+  function withdraw(uint256 assets, address receiver, address owner)
+    public
+    override(ERC4626)
+    nonReentrant
+    returns (uint256 shares)
+  {
     if (assets == 0) revert ZeroAssets();
 
     // Enforce TWAP guard to prevent price manipulation
