@@ -4,11 +4,13 @@ pragma solidity ^0.8.25;
 import { SafeERC20 } from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import { IERC20Metadata } from "@openzeppelin/contracts/token/ERC20/extensions/IERC20Metadata.sol";
 import { IERC20 } from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import { IERC721 } from "@openzeppelin/contracts/token/ERC721/IERC721.sol";
 import { Math } from "@openzeppelin/contracts/utils/math/Math.sol";
 import { ERC20 } from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
 import { ERC4626 } from "@openzeppelin/contracts/token/ERC20/extensions/ERC4626.sol";
 import { Ownable } from "@openzeppelin/contracts/access/Ownable.sol";
 import { Ownable2Step } from "@openzeppelin/contracts/access/Ownable2Step.sol";
+import { IERC721Receiver } from "@openzeppelin/contracts/token/ERC721/IERC721Receiver.sol";
 
 import { IAllowanceTransfer } from "permit2/src/interfaces/IAllowanceTransfer.sol";
 
@@ -22,6 +24,8 @@ import { StateLibrary } from "@uniswap/v4-core/src/libraries/StateLibrary.sol";
 import { TickMath } from "@uniswap/v4-core/src/libraries/TickMath.sol";
 import { LiquidityAmounts } from "aegis-dfm/libraries/LiquidityAmounts.sol";
 import { FullMath } from "@uniswap/v4-core/src/libraries/FullMath.sol";
+import { IPositionManager } from "@uniswap/v4-periphery/src/interfaces/IPositionManager.sol";
+import { Actions } from "@uniswap/v4-periphery/src/libraries/Actions.sol";
 import { IAegisHook } from "@solo-labs/aegis-engine/contracts/interfaces/IAegisHook.sol";
 import { IOracleManager } from "@solo-labs/aegis-engine/contracts/interfaces/IOracleManager.sol";
 import { TruncGeoOracleMulti } from "aegis-dfm/TruncGeoOracleMulti.sol";
@@ -40,7 +44,7 @@ import { AegisUnlockHandler } from "./libraries/AegisUnlockHandler.sol";
 
 /// @title AegisDFF
 /// @notice Simplified vault that manages Uniswap v4 positions directly via unlock callbacks
-contract AegisDFF is ERC4626, Ownable2Step, IUnlockCallback, IAegisErrors {
+contract AegisDFF is ERC4626, Ownable2Step, IUnlockCallback, IAegisErrors, IERC721Receiver {
   using PoolIdLibrary for PoolKey;
   using CurrencyLibrary for Currency;
   using SafeERC20 for IERC20;
@@ -51,12 +55,22 @@ contract AegisDFF is ERC4626, Ownable2Step, IUnlockCallback, IAegisErrors {
 
   IAllowanceTransfer public immutable PERMIT2;
   uint256 public immutable REBALANCE_START;
+  IPositionManager public immutable positionManager;
 
   // ---------- Events ----------
   event PoolAdded(PoolId indexed poolId, uint8 indexed idx, PoolKey key);
   event PoolRemoved(PoolId indexed poolId, uint8 indexed idx);
   event PoolSeeded(
     PoolId indexed poolId, uint256 agSpent, uint128 liquidity, int24 tickLower, int24 tickUpper, bytes32 salt
+  );
+  event PoolSeededFromNft(
+    PoolId indexed poolId,
+    uint256 indexed tokenId,
+    uint256 agRecovered,
+    uint256 otherBalanceAfter,
+    uint128 liquidity,
+    int24 tickLower,
+    int24 tickUpper
   );
   event RangeMinted(
     PoolId indexed poolId,
@@ -83,13 +97,17 @@ contract AegisDFF is ERC4626, Ownable2Step, IUnlockCallback, IAegisErrors {
   event RedeemIdleShare(address indexed owner, address indexed receiver, uint256 sharesBurned, uint256 agAmount);
   event FeesCollected(PoolId indexed poolId, uint256 amountToken0, uint256 amountToken1);
   error HighVolatility(int24 twapTick, int24 spotTick, uint256 threshold);
+  error UnexpectedNftSender(address sender);
+  error NftLiquidityZero();
+  error NftAgShortfall();
 
   constructor(
     IERC20Metadata asset_,
     string memory chain_,
     IAllowanceTransfer overridePermit2,
     uint256 rebalanceStart_,
-    IPoolManager poolManager_
+    IPoolManager poolManager_,
+    IPositionManager positionManager_
   )
     ERC20(string.concat("Aegis DFF-", chain_), string.concat("AGFF-", chain_))
     ERC4626(IERC20(address(asset_)))
@@ -97,7 +115,9 @@ contract AegisDFF is ERC4626, Ownable2Step, IUnlockCallback, IAegisErrors {
   {
     if (rebalanceStart_ < block.timestamp) revert InvalidStart();
     if (address(poolManager_) == address(0)) revert PoolManagerNotSet();
+    if (address(positionManager_) == address(0)) revert PositionManagerNotSet();
     REBALANCE_START = rebalanceStart_;
+    positionManager = positionManager_;
 
     AegisDFFStorage.Layout storage stor = _layout();
     stor.poolManager = poolManager_;
@@ -187,11 +207,12 @@ contract AegisDFF is ERC4626, Ownable2Step, IUnlockCallback, IAegisErrors {
 
   // ---------- Admin ----------
 
-  /// @notice Configures the TWAP-based price validation guard parameters (owner only)
-  /// @param newTwapPeriod Time window in seconds for TWAP calculation
-  /// @param newMaxTicks Maximum allowed tick deviation between spot and TWAP
-  function setPriceGuard(uint32 newTwapPeriod, uint256 newMaxTicks) external onlyOwner {
-    if (newMaxTicks > MAX_BPS) revert InvalidBasisPoints();
+  /// @notice Configures the TWAP-based price validation guard parameters for rebalancing (owner only)
+  /// @param newTwapPeriod Time window in seconds for TWAP calculation (max 1200s)
+  /// @param newMaxTicks Maximum allowed tick deviation between spot and TWAP (max 200)
+  function setRebalanceTwapGuard(uint32 newTwapPeriod, uint256 newMaxTicks) external onlyOwner {
+    if (newTwapPeriod > 1200) revert InvalidTwapPeriod();
+    if (newMaxTicks > 200) revert InvalidTickDeviation();
     AegisDFFStorage.Layout storage stor = _layout();
     stor.twapPeriod = newTwapPeriod;
     stor.twapMaxTicks = newMaxTicks;
@@ -347,6 +368,52 @@ contract AegisDFF is ERC4626, Ownable2Step, IUnlockCallback, IAegisErrors {
       AegisDFFLiquidityLib.seedPool(pid, sqrtPriceX96IfNeeded, agAmount, tickLower, tickUpper, _engineContext());
   }
 
+  /// @notice Seeds a pool using liquidity migrated from an approved Uniswap v4 position NFT (owner only)
+  /// @param pid The pool ID to seed
+  /// @param tokenId The Uniswap v4 position NFT that holds the bootstrap liquidity
+  /// @param tickLower Lower tick of the new vault-controlled seed position
+  /// @param tickUpper Upper tick of the new vault-controlled seed position
+  /// @return liquidity The amount of liquidity minted for the vault-controlled position
+  function seedPoolFromPositionNft(
+    PoolId pid,
+    uint256 tokenId,
+    int24 tickLower,
+    int24 tickUpper
+  ) external onlyOwner returns (uint128 liquidity) {
+    AegisDFFStorage.Layout storage stor = _layout();
+    AegisTypes.PoolSlot storage slot = stor.pools[pid];
+    if (!slot.used) revert UnknownPool();
+    if (slot.posBase.liquidity != 0 || slot.posLimit.liquidity != 0) revert ActivePositions();
+
+    IPositionManager pm = positionManager;
+    IERC721(address(pm)).safeTransferFrom(msg.sender, address(this), tokenId);
+
+    (PoolKey memory nftKey,) = pm.getPoolAndPositionInfo(tokenId);
+    if (PoolId.unwrap(pid) != PoolId.unwrap(nftKey.toId())) revert PoolTokenMismatch();
+
+    uint128 nftLiquidity = pm.getPositionLiquidity(tokenId);
+    if (nftLiquidity == 0) revert NftLiquidityZero();
+
+    address agToken = asset();
+    address token0 = Currency.unwrap(nftKey.currency0);
+    address token1 = Currency.unwrap(nftKey.currency1);
+    if (token0 != agToken && token1 != agToken) revert PoolTokenMismatch();
+    address otherToken = token0 == agToken ? token1 : token0;
+
+    uint256 agBalanceBefore = IERC20(agToken).balanceOf(address(this));
+    _dismantlePosition(pm, tokenId, nftLiquidity, nftKey);
+
+    uint256 agBalanceAfter = IERC20(agToken).balanceOf(address(this));
+    if (agBalanceAfter <= agBalanceBefore) revert NftAgShortfall();
+    uint256 agRecovered = agBalanceAfter - agBalanceBefore;
+
+    uint256 otherBalanceAfter = IERC20(otherToken).balanceOf(address(this));
+
+    liquidity = AegisDFFLiquidityLib.seedPool(pid, 0, agRecovered, tickLower, tickUpper, _engineContext());
+
+    emit PoolSeededFromNft(pid, tokenId, agRecovered, otherBalanceAfter, liquidity, tickLower, tickUpper);
+  }
+
   /// @notice Mints liquidity in custom base and limit ranges (owner only)
   /// @param pid The pool ID
   /// @param baseLower Lower tick for base position
@@ -429,12 +496,18 @@ contract AegisDFF is ERC4626, Ownable2Step, IUnlockCallback, IAegisErrors {
 
   // ---------- Redemption ----------
 
-  /// @notice Redeems shares by burning proportional liquidity from all positions (2.5% fee)
+  /// @notice Redeems shares by burning proportional liquidity from all positions (CHARGES 2.5% FEE)
   /// @dev Does not convert pool tokens to AG, returns proportional amounts of all tokens
+  /// @dev FEE STRUCTURE:
+  ///      - 2.5% fee is deducted from all token distributions (idle balances and withdrawn liquidity)
+  ///      - Fee compensates remaining vault holders for gas costs and liquidity fragmentation
+  ///      - Fee is retained in the vault, increasing value for remaining shareholders
+  ///      - Users receive 97.5% of their proportional share (multiplied by 975/1000)
+  ///      - To avoid this fee, use standard redeem() which converts all tokens to AG (no fee)
   /// @param shares Number of vault shares to burn
-  /// @param receiver Address to receive the tokens
+  /// @param receiver Address to receive the tokens (will receive AG + all other pool tokens)
   /// @param owner Address that owns the shares
-  /// @return idleAgClaimed Amount of idle AG tokens claimed
+  /// @return idleAgClaimed Amount of idle AG tokens claimed (after 2.5% fee deduction)
   function redeemFromPositions(uint256 shares, address receiver, address owner)
     external
     returns (uint256 idleAgClaimed)
@@ -473,12 +546,16 @@ contract AegisDFF is ERC4626, Ownable2Step, IUnlockCallback, IAegisErrors {
     revert FunctionDisabled();
   }
 
-  /// @notice Standard ERC4626 redeem - burns shares and returns AG tokens
+  /// @notice Standard ERC4626 redeem - burns shares and returns AG tokens (NO FEE)
   /// @dev Converts all withdrawn tokens to AG before returning
+  /// @dev NO FEE: Unlike redeemFromPositions(), this method does NOT charge a 2.5% fee
+  ///      - All withdrawn non-AG tokens are swapped to AG at current pool prices
+  ///      - User receives 100% of their proportional share in AG tokens
+  ///      - Recommended for most users to avoid the 2.5% fee on redeemFromPositions()
   /// @param shares Number of vault shares to burn
   /// @param receiver Address to receive the AG tokens
   /// @param owner Address that owns the shares
-  /// @return assets Amount of AG tokens returned
+  /// @return assets Amount of AG tokens returned (no fee deduction)
   function redeem(uint256 shares, address receiver, address owner) public override(ERC4626) returns (uint256 assets) {
     // Enforce TWAP guard to prevent price manipulation
     _enforceRedeemTwapGuard();
@@ -584,6 +661,31 @@ contract AegisDFF is ERC4626, Ownable2Step, IUnlockCallback, IAegisErrors {
 
     IERC20(agToken).safeTransfer(receiver, assets);
     return assets;
+  }
+
+  function _dismantlePosition(IPositionManager pm, uint256 tokenId, uint128 liquidity, PoolKey memory key) private {
+    bytes memory empty;
+    bytes memory actions = new bytes(4);
+    bytes[] memory params = new bytes[](4);
+
+    actions[0] = bytes1(uint8(Actions.DECREASE_LIQUIDITY));
+    params[0] = abi.encode(tokenId, uint256(liquidity), uint128(0), uint128(0), empty);
+
+    actions[1] = bytes1(uint8(Actions.CLOSE_CURRENCY));
+    params[1] = abi.encode(key.currency0);
+
+    actions[2] = bytes1(uint8(Actions.CLOSE_CURRENCY));
+    params[2] = abi.encode(key.currency1);
+
+    actions[3] = bytes1(uint8(Actions.BURN_POSITION));
+    params[3] = abi.encode(tokenId, uint128(0), uint128(0), empty);
+
+    pm.modifyLiquidities(abi.encode(actions, params), block.timestamp);
+  }
+
+  function onERC721Received(address, address, uint256, bytes calldata) external view override returns (bytes4) {
+    if (msg.sender != address(positionManager)) revert UnexpectedNftSender(msg.sender);
+    return IERC721Receiver.onERC721Received.selector;
   }
 
   /// @dev Constructs a redemption context with all necessary parameters for the redeem libraries

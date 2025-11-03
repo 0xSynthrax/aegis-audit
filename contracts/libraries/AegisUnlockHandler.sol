@@ -96,7 +96,7 @@ library AegisUnlockHandler {
     bytes calldata data
   ) private returns (SeedResult memory result) {
     // Step 1: Decode the seed parameters from the callback data
-    // Contains: amountAg (AG tokens to spend), tickLower/tickUpper (price range), sqrtPriceX96 (initial price if pool uninitialized)
+    // Contains: amountAg, tickLower/tickUpper (range), sqrtPriceX96 (initial price if uninitialized)
     AegisParams.SeedParams memory params = AegisParams.decodeSeed(data);
 
     // Step 2: Validate that tick range is valid (lower must be less than upper)
@@ -108,14 +108,31 @@ library AegisUnlockHandler {
     _ensurePoolInitialized(slot, ctx, params);
 
     // Step 4: Calculate how much liquidity can be minted with the AG amount
-    // First attempt: Try single-sided liquidity (only AG tokens, no paired token)
-    // This works when the price range is entirely above or below current price
-    uint128 liquidity = _computeLiquidityForSingleSide(ctx, params.tickLower, params.tickUpper, params.amountAg);
-
-    // If single-sided fails (returns 0), try dual-sided approach
-    // This uses both AG and any available paired tokens the vault holds
-    if (liquidity == 0) {
+    // Check if current price is within the seed range (requires both tokens)
+    (uint160 sqrtPriceX96Current, int24 currentTick,,) = StateLibrary.getSlot0(ctx.poolManager, ctx.poolId);
+    bool priceInRange = (sqrtPriceX96Current > 0 && currentTick >= params.tickLower && currentTick < params.tickUpper);
+    
+    // Check if vault has both tokens available for dual-sided seeding
+    address token0 = Currency.unwrap(ctx.currency0);
+    address token1 = Currency.unwrap(ctx.currency1);
+    address otherToken = ctx.agIsToken0 ? token1 : token0;
+    uint256 otherBalance = IERC20(otherToken).balanceOf(ctx.vault);
+    bool hasBothTokens = (otherBalance > 0);
+    
+    uint128 liquidity;
+    if (priceInRange && hasBothTokens) {
+      // Range spans current price AND vault has both tokens - use dual-sided approach
+      // This properly handles positions migrated from NFTs with both tokens
       liquidity = _computeDualSidedSeedLiquidity(ctx, params);
+    } else {
+      // Price is outside range OR vault only has AG tokens - try single-sided liquidity
+      // This works when the price range is entirely above or below current price
+      liquidity = _computeLiquidityForSingleSide(ctx, params.tickLower, params.tickUpper, params.amountAg);
+      
+      // If single-sided fails (returns 0), try dual-sided as fallback
+      if (liquidity == 0) {
+        liquidity = _computeDualSidedSeedLiquidity(ctx, params);
+      }
     }
 
     // If still no liquidity can be minted, the seed operation fails

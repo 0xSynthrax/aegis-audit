@@ -46,7 +46,7 @@ library AegisDFFRedeemLib {
   /// @notice Redeems shares by withdrawing proportional liquidity and distributing tokens in-kind
   /// @dev Returns idle AG balance only, distributes other tokens directly to receiver
   /// @param ctx The redemption context with all necessary parameters
-  /// @return idleAgClaimed Amount of idle AG tokens claimed from the vault balance
+  /// @return idleAgClaimed Amount of idle AG tokens claimed from the vault balance (after 2.5% fee)
   function redeemFromPositions(RedeemContext memory ctx) external returns (uint256 idleAgClaimed) {
     if (ctx.receiver == address(0)) revert IAegisErrors.InvalidReceiver();
     if (ctx.shares == 0) revert IAegisErrors.ZeroShares();
@@ -74,7 +74,7 @@ library AegisDFFRedeemLib {
     }
 
     idleAgClaimed = Math.mulDiv(agBalanceBefore, ctx.shares, ctx.supply);
-    // Apply 2.5% fee for redeemFromPositions
+    // Apply 2.5% fee for redeemFromPositions: User receives 97.5% (975/1000), 2.5% stays in vault
     idleAgClaimed = (idleAgClaimed * 975) / 1000;
 
     address[] memory distributionsTokens = new address[](idleTokenCount);
@@ -85,7 +85,7 @@ library AegisDFFRedeemLib {
       uint256 balance = IERC20(token).balanceOf(address(this));
       if (balance == 0) continue;
       distributions[j] = Math.mulDiv(balance, ctx.shares, ctx.supply);
-      // Apply 2.5% fee for redeemFromPositions
+      // Apply 2.5% fee for redeemFromPositions: User receives 97.5% (975/1000), 2.5% stays in vault
       distributions[j] = (distributions[j] * 975) / 1000;
     }
 
@@ -101,7 +101,7 @@ library AegisDFFRedeemLib {
   /// @notice Redeems shares by withdrawing proportional liquidity and converting all tokens to AG
   /// @dev Swaps non-AG tokens for AG before returning to the vault for distribution
   /// @param ctx The redemption context with all necessary parameters
-  /// @return agFromPools Total amount of AG tokens obtained from pool withdrawals and swaps
+  /// @return agFromPools Total amount of AG tokens obtained from pool withdrawals and swaps (no fee)
   function redeemToAsset(RedeemContext memory ctx) external returns (uint256 agFromPools) {
     if (ctx.receiver == address(0)) revert IAegisErrors.InvalidReceiver();
     if (ctx.shares == 0) revert IAegisErrors.ZeroShares();
@@ -201,7 +201,7 @@ library AegisDFFRedeemLib {
     uint128 engineLiquidity = AegisDFFEngineLib.ownedLiquidity(slot, pid, ctx.engineCtx);
     if (engineLiquidity == 0) return idleTokenCount;
     uint128 liquidityToBurn = _scaleLiquidity(engineLiquidity, ctx.shares, ctx.supply, false);
-    // Apply 2.5% fee for redeemFromPositions
+    // Apply 2.5% fee for redeemFromPositions: User receives 97.5% (975/1000), 2.5% stays in vault
     if (liquidityToBurn > 0) {
       liquidityToBurn = uint128((uint256(liquidityToBurn) * 975) / 1000);
     }
