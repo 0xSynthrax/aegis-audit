@@ -11,6 +11,9 @@ libs = ["dependencies"]
 # Cache directory
 cache_path = "cache_forge"
 
+# Minimum forge version required
+forge_version = ">=1.4.4"
+
 # Solidity compiler settings
 # solc_version = "0.8.26"
 optimizer = false
@@ -41,6 +44,7 @@ viaIR = true # compile viaIR to get AE below 24kB size limit for prod
 [soldeer]
 remappings_generate = false
 remappings_regenerate = false
+recursive_deps = true
 
 # Formatter settings
 [fmt]
