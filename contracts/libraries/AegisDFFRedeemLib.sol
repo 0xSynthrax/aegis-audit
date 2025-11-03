@@ -224,11 +224,10 @@ library AegisDFFRedeemLib {
   /// @param pid The pool ID
   /// @param ctx The redemption context
   /// @return agCollected Total AG tokens obtained after withdrawing and swapping
-  function _redeemEngineToAsset(
-    AegisTypes.PoolSlot storage slot,
-    PoolId pid,
-    RedeemContext memory ctx
-  ) private returns (uint256 agCollected) {
+  function _redeemEngineToAsset(AegisTypes.PoolSlot storage slot, PoolId pid, RedeemContext memory ctx)
+    private
+    returns (uint256 agCollected)
+  {
     uint128 engineLiquidity = AegisDFFEngineLib.ownedLiquidity(slot, pid, ctx.engineCtx);
     if (engineLiquidity == 0) return 0;
     uint128 liquidityToBurn = _scaleLiquidity(engineLiquidity, ctx.shares, ctx.supply, false);
@@ -333,6 +332,4 @@ library AegisDFFRedeemLib {
     }
   }
 }
-
-
 

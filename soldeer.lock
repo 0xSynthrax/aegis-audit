@@ -1,0 +1,49 @@
+[[dependencies]]
+name = "@openzeppelin-contracts"
+version = "5.3.0"
+url = "https://soldeer-revisions.s3.amazonaws.com/@openzeppelin-contracts/5_3_0_10-04-2025_10:51:50_contracts.zip"
+checksum = "fa2bc3db351137c4d5eb32b738a814a541b78e87fbcbfeca825e189c4c787153"
+integrity = "d69addf252dfe0688dcd893a7821cbee2421f8ce53d95ca0845a59530043cfd1"
+
+[[dependencies]]
+name = "@solo-labs/aegis-engine"
+version = "1.0.0"
+git = "https://github.com/labs-solo/aegis-engine.git"
+rev = "b468aba0b71bb2d81d5d51458d1b63de2262d15b"
+
+[[dependencies]]
+name = "aegis-dfm"
+version = "1.0.0"
+git = "https://github.com/labs-solo/AEGIS_DFM.git"
+rev = "689bbddf33b52003ae584b3c0f0f645f8d08728b"
+
+[[dependencies]]
+name = "forge-std"
+version = "1.10.0"
+url = "https://soldeer-revisions.s3.amazonaws.com/forge-std/1_10_0_02-08-2025_06:50:35_forge-std-1.10.zip"
+checksum = "8cc59e92a7762c170c15f2102c4f3718106dfc78239978fe87c64f316740cc09"
+integrity = "3fd441e2499c5cf04ef9b4126f52150a50dcef9cac1645ff7a955345e947cd04"
+
+[[dependencies]]
+name = "permit2"
+version = "main"
+git = "https://github.com/Uniswap/permit2.git"
+rev = "cc56ad0f3439c502c246fc5cfcc3db92bb8b7219"
+
+[[dependencies]]
+name = "solmate"
+version = "main"
+git = "https://github.com/transmissions11/solmate.git"
+rev = "89365b880c4f3c786bdd453d4b8e8fe410344a69"
+
+[[dependencies]]
+name = "v4-core"
+version = "main"
+git = "https://github.com/Uniswap/v4-core.git"
+rev = "d153b048868a60c2403a3ef5b2301bb247884d46"
+
+[[dependencies]]
+name = "v4-periphery"
+version = "main"
+git = "https://github.com/Uniswap/v4-periphery.git"
+rev = "7ebd04b161745b75ed0c24ba2df3bc7c25f65606"

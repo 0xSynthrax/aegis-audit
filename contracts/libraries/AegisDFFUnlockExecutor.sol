@@ -13,8 +13,8 @@ import { AegisTypes } from "./AegisTypes.sol";
 import { AegisDFFStorage } from "./AegisDFFStorage.sol";
 import { AegisUnlockHandler } from "./AegisUnlockHandler.sol";
 import { IAegisErrors } from "../interfaces/IAegisErrors.sol";
-import { IAegisHook } from "../interfaces/IAegisHook.sol";
-import { IOracleManager } from "../interfaces/IOracleManager.sol";
+import { IAegisHook } from "@solo-labs/aegis-engine/contracts/interfaces/IAegisHook.sol";
+import { IOracleManager } from "@solo-labs/aegis-engine/contracts/interfaces/IOracleManager.sol";
 
 import { StateLibrary } from "@uniswap/v4-core/src/libraries/StateLibrary.sol";
 import { TruncGeoOracleMulti } from "aegis-dfm/TruncGeoOracleMulti.sol";
@@ -22,7 +22,6 @@ import { ISpot } from "aegis-dfm/interfaces/ISpot.sol";
 
 /// @notice Delegatecall executor for Uniswap V4 unlock callbacks to reduce vault bytecode.
 library AegisDFFUnlockExecutor {
-
   error HighVolatility(int24 twapTick, int24 spotTick, uint256 threshold);
   error Permit2NotSet();
 
@@ -40,7 +39,6 @@ library AegisDFFUnlockExecutor {
     bool agIsToken0;
     IAllowanceTransfer permit2;
   }
-
 
   function execute(bytes calldata data, address asset, IAllowanceTransfer permit2) external returns (bytes memory) {
     // Each unlock comes back through the vault, so we reconstruct context and hand off to the shared handler.
@@ -67,15 +65,14 @@ library AegisDFFUnlockExecutor {
     }
   }
 
-  function _enforceTwapGuard(
-    AegisDFFStorage.Layout storage stor,
-    PoolId pid,
-    AegisTypes.PoolSlot storage slot
-  ) private view {
+  function _enforceTwapGuard(AegisDFFStorage.Layout storage stor, PoolId pid, AegisTypes.PoolSlot storage slot)
+    private
+    view
+  {
     if (stor.twapPeriod == 0 || stor.twapMaxTicks == 0) return;
-    
+
     int24 twapTick;
-    
+
     if (slot.variant == AegisTypes.HookVariant.DFM) {
       // DFM pools use TruncGeoOracleMulti
       TruncGeoOracleMulti oracle = ISpot(address(slot.key.hooks)).truncGeoOracle();
@@ -89,7 +86,7 @@ library AegisDFFUnlockExecutor {
     } else {
       return; // Unknown variant, skip guard
     }
-    
+
     (, int24 spotTick,,) = StateLibrary.getSlot0(stor.poolManager, pid);
     int256 diff = int256(spotTick) - int256(twapTick);
     if (diff < 0) diff = -diff;

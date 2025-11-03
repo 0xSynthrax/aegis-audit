@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.25;
 
+import { SafeERC20 } from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import { IERC20Metadata } from "@openzeppelin/contracts/token/ERC20/extensions/IERC20Metadata.sol";
 import { IERC20 } from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import { Math } from "@openzeppelin/contracts/utils/math/Math.sol";
@@ -21,10 +22,10 @@ import { StateLibrary } from "@uniswap/v4-core/src/libraries/StateLibrary.sol";
 import { TickMath } from "@uniswap/v4-core/src/libraries/TickMath.sol";
 import { LiquidityAmounts } from "aegis-dfm/libraries/LiquidityAmounts.sol";
 import { FullMath } from "@uniswap/v4-core/src/libraries/FullMath.sol";
+import { IAegisHook } from "@solo-labs/aegis-engine/contracts/interfaces/IAegisHook.sol";
 
 import { AegisTypes } from "./libraries/AegisTypes.sol";
 import { IAegisErrors } from "./interfaces/IAegisErrors.sol";
-import { IAegisHook } from "./interfaces/IAegisHook.sol";
 import { AegisParams } from "./libraries/AegisParams.sol";
 import { AegisDFFEngineLib } from "./libraries/AegisDFFEngineLib.sol";
 import { AegisDFFStorage } from "./libraries/AegisDFFStorage.sol";
@@ -33,7 +34,6 @@ import { AegisDFFRedeemLib } from "./libraries/AegisDFFRedeemLib.sol";
 import { AegisDFFMigrationLib } from "./libraries/AegisDFFMigrationLib.sol";
 import { AegisDFFUnlockExecutor } from "./libraries/AegisDFFUnlockExecutor.sol";
 import { AegisUnlockHandler } from "./libraries/AegisUnlockHandler.sol";
-import { SafeERC20 } from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 
 /// @title AegisDFF
 /// @notice Simplified vault that manages Uniswap v4 positions directly via unlock callbacks
@@ -235,7 +235,7 @@ contract AegisDFF is ERC4626, Ownable2Step, IUnlockCallback, IAegisErrors {
   /// @param overshootBps Overshoot percentage in basis points (max 50%)
   function setWithdrawParams(uint256 overshootBps) external onlyOwner {
     if (overshootBps > 5000) revert InvalidBasisPoints(); // Max 50% overshoot
-    
+
     withdrawOvershootBps = overshootBps;
   }
 
@@ -330,9 +330,8 @@ contract AegisDFF is ERC4626, Ownable2Step, IUnlockCallback, IAegisErrors {
     onlyOwner
     returns (uint128 liquidity)
   {
-    liquidity = AegisDFFLiquidityLib.seedPool(
-      pid, sqrtPriceX96IfNeeded, agAmount, tickLower, tickUpper, _engineContext()
-    );
+    liquidity =
+      AegisDFFLiquidityLib.seedPool(pid, sqrtPriceX96IfNeeded, agAmount, tickLower, tickUpper, _engineContext());
   }
 
   /// @notice Mints liquidity in custom base and limit ranges (owner only)
@@ -353,15 +352,8 @@ contract AegisDFF is ERC4626, Ownable2Step, IUnlockCallback, IAegisErrors {
     uint256 agBudget
   ) external onlyOwner returns (uint128 baseLiquidity, uint128 limitLiquidity) {
     (baseLiquidity, limitLiquidity) = AegisDFFLiquidityLib.mintArbitraryRange(
-      pid,
-      baseLower,
-      baseUpper,
-      limitLower,
-      limitUpper,
-      agBudget,
-      REBALANCE_START,
-      _engineContext()
-    );
+        pid, baseLower, baseUpper, limitLower, limitUpper, agBudget, REBALANCE_START, _engineContext()
+      );
   }
 
   /// @notice Rebalances a pool to full range with optional tail position (owner only)
@@ -369,36 +361,22 @@ contract AegisDFF is ERC4626, Ownable2Step, IUnlockCallback, IAegisErrors {
   /// @param pid The pool ID to rebalance
   /// @return baseLiquidity Liquidity in the new base position
   /// @return tailLiquidity Liquidity in the new tail position (if any)
-  function rebalanceFullRange(PoolId pid)
-    external
-    onlyOwner
-    returns (uint128 baseLiquidity, uint128 tailLiquidity)
-  {
-    (baseLiquidity, tailLiquidity) = AegisDFFLiquidityLib.rebalanceFullRange(
-      pid, REBALANCE_START, address(this), _engineContext()
-    );
+  function rebalanceFullRange(PoolId pid) external onlyOwner returns (uint128 baseLiquidity, uint128 tailLiquidity) {
+    (baseLiquidity, tailLiquidity) =
+      AegisDFFLiquidityLib.rebalanceFullRange(pid, REBALANCE_START, address(this), _engineContext());
   }
 
   /// @notice Collects accrued fees for the stored base and/or limit positions in a pool (owner only)
   /// @param pid Pool ID to collect from
   /// @return amountToken0 Total token0 fees realized and sent to the vault
   /// @return amountToken1 Total token1 fees realized and sent to the vault
-  function collectFees(PoolId pid)
-    external
-    onlyOwner
-    returns (uint256 amountToken0, uint256 amountToken1)
-  {
+  function collectFees(PoolId pid) external onlyOwner returns (uint256 amountToken0, uint256 amountToken1) {
     AegisDFFStorage.Layout storage stor = _layout();
     AegisTypes.PoolSlot storage slot = stor.pools[pid];
     if (!slot.used) revert UnknownPool();
 
     bytes memory payload = AegisParams.encodeCollect(
-      AegisParams.CollectParams({
-        pid: pid,
-        recipient: address(this),
-        collectBase: true,
-        collectLimit: true
-      })
+      AegisParams.CollectParams({ pid: pid, recipient: address(this), collectBase: true, collectLimit: true })
     );
 
     bytes memory response = stor.poolManager.unlock(payload);
@@ -415,9 +393,9 @@ contract AegisDFF is ERC4626, Ownable2Step, IUnlockCallback, IAegisErrors {
   /// @param enginePid The destination Engine pool ID
   /// @return baseLiquidity The amount of base liquidity created in engine
   /// @return tailLiquidity The amount of tail liquidity created
-  function migratePoolToEngine(PoolId dfmPid, PoolId enginePid) 
-    external 
-    onlyOwner 
+  function migratePoolToEngine(PoolId dfmPid, PoolId enginePid)
+    external
+    onlyOwner
     returns (uint128 baseLiquidity, uint128 tailLiquidity)
   {
     (baseLiquidity, tailLiquidity) = AegisDFFMigrationLib.migratePoolToEngine(
@@ -509,28 +487,27 @@ contract AegisDFF is ERC4626, Ownable2Step, IUnlockCallback, IAegisErrors {
   /// @return shares Total number of vault shares burned
   function withdraw(uint256 assets, address receiver, address owner) public override(ERC4626) returns (uint256 shares) {
     if (assets == 0) revert ZeroAssets();
-    
+
     // Enforce max withdrawal of 1% of vault per transaction
     uint256 maxWithdrawal = Math.mulDiv(totalAssets(), 1, 100); // 1% of total assets
     if (assets > maxWithdrawal) revert ExcessiveWithdrawAmount();
-    
+
     // Calculate shares with configurable overshoot to account for redemption inefficiency
     shares = _calculateSharesWithOvershoot(assets);
-    
+
     // Cap at available balance
     uint256 ownerBalance = balanceOf(owner);
     if (shares > ownerBalance) {
       shares = ownerBalance;
     }
-    
+
     if (shares == 0) revert ZeroShares();
-    
+
     uint256 assetsOut = _redeemToAg(shares, receiver, owner);
     if (assetsOut == 0) revert NoAssetsSent();
-    
+
     return shares;
   }
-  
 
   // ---------- Unlock callback ----------
 
@@ -579,12 +556,11 @@ contract AegisDFF is ERC4626, Ownable2Step, IUnlockCallback, IAegisErrors {
   }
 
   /// @dev Constructs a redemption context with all necessary parameters for the redeem libraries
-  function _buildRedeemContext(
-    address receiver,
-    address owner,
-    uint256 shares,
-    uint256 supply
-  ) internal view returns (AegisDFFRedeemLib.RedeemContext memory ctx) {
+  function _buildRedeemContext(address receiver, address owner, uint256 shares, uint256 supply)
+    internal
+    view
+    returns (AegisDFFRedeemLib.RedeemContext memory ctx)
+  {
     ctx.agToken = asset();
     ctx.supply = supply;
     ctx.receiver = receiver;
@@ -601,12 +577,10 @@ contract AegisDFF is ERC4626, Ownable2Step, IUnlockCallback, IAegisErrors {
     ctx.vault = address(this);
   }
 
-  function _removePool(
-    AegisDFFStorage.Layout storage stor,
-    PoolId pid,
-    bool force,
-    address vault
-  ) private returns (uint8 idx) {
+  function _removePool(AegisDFFStorage.Layout storage stor, PoolId pid, bool force, address vault)
+    private
+    returns (uint8 idx)
+  {
     // Lookup and guard against unknown pool IDs
     AegisTypes.PoolSlot storage slot = stor.pools[pid];
     if (!slot.used) revert UnknownPool();
@@ -772,6 +746,7 @@ contract AegisDFF is ERC4626, Ownable2Step, IUnlockCallback, IAegisErrors {
     }
     return false;
   }
+
   /// @dev Returns the storage layout pointer for accessing vault state
   function _layout() private pure returns (AegisDFFStorage.Layout storage stor) {
     return AegisDFFStorage.layout();
@@ -786,17 +761,17 @@ contract AegisDFF is ERC4626, Ownable2Step, IUnlockCallback, IAegisErrors {
 
     uint256 assets = totalAssets();
     if (assets == 0) return 0;
-    
+
     // Start with linear proportion
     shares = Math.mulDiv(targetAssets, supply, assets);
-    
+
     // Apply configurable overshoot to account for redemption inefficiency
     uint256 overshootShares = Math.mulDiv(shares, withdrawOvershootBps, MAX_BPS);
     shares = shares + overshootShares;
-    
+
     // Cap at total supply
     if (shares > supply) shares = supply;
-    
+
     return shares;
   }
 }
