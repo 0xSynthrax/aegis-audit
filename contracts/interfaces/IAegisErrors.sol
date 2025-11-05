@@ -5,6 +5,7 @@ interface IAegisErrors {
   error InvalidStart();
   error PoolManagerNotSet();
   error PositionManagerNotSet();
+  error AegisRouterNotSet();
   error InvalidBasisPoints();
   error InvalidHook();
   error MaxPoolsExceeded();
@@ -40,4 +41,6 @@ interface IAegisErrors {
   error FunctionDisabled();
   error InsufficientOutput();
   error OracleUnavailable();
+  error PoolNotInitialized();
+  error InvalidMigration();
 }

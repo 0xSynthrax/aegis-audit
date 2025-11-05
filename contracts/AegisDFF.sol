@@ -16,7 +16,6 @@ import { ReentrancyGuard } from "@openzeppelin/contracts/utils/ReentrancyGuard.s
 import { IAllowanceTransfer } from "permit2/src/interfaces/IAllowanceTransfer.sol";
 
 import { IPoolManager } from "@uniswap/v4-core/src/interfaces/IPoolManager.sol";
-import { IUnlockCallback } from "@uniswap/v4-core/src/interfaces/callback/IUnlockCallback.sol";
 import { PoolKey } from "@uniswap/v4-core/src/types/PoolKey.sol";
 import { PoolId } from "@uniswap/v4-core/src/types/PoolId.sol";
 import { PoolIdLibrary } from "@uniswap/v4-core/src/types/PoolId.sol";
@@ -26,37 +25,36 @@ import { TickMath } from "@uniswap/v4-core/src/libraries/TickMath.sol";
 import { LiquidityAmounts } from "aegis-dfm/libraries/LiquidityAmounts.sol";
 import { FullMath } from "@uniswap/v4-core/src/libraries/FullMath.sol";
 import { IPositionManager } from "@uniswap/v4-periphery/src/interfaces/IPositionManager.sol";
+import { PositionInfoLibrary, PositionInfo } from "@uniswap/v4-periphery/src/libraries/PositionInfoLibrary.sol";
 import { Actions } from "@uniswap/v4-periphery/src/libraries/Actions.sol";
 import { IAegisHook } from "@solo-labs/aegis-engine/contracts/interfaces/IAegisHook.sol";
-import { IOracleManager } from "@solo-labs/aegis-engine/contracts/interfaces/IOracleManager.sol";
-import { TruncGeoOracleMulti } from "aegis-dfm/TruncGeoOracleMulti.sol";
-import { ISpot } from "aegis-dfm/interfaces/ISpot.sol";
+import { IAegisRouterV1 } from "@solo-labs/aegis-engine/contracts/interfaces/IAegisRouterV1.sol";
 
 import { AegisTypes } from "./libraries/AegisTypes.sol";
 import { IAegisErrors } from "./interfaces/IAegisErrors.sol";
-import { AegisParams } from "./libraries/AegisParams.sol";
 import { AegisDFFEngineLib } from "./libraries/AegisDFFEngineLib.sol";
 import { AegisDFFStorage } from "./libraries/AegisDFFStorage.sol";
-import { AegisDFFLiquidityLib } from "./libraries/AegisDFFLiquidityLib.sol";
-import { AegisDFFRedeemLib } from "./libraries/AegisDFFRedeemLib.sol";
-import { AegisDFFMigrationLib } from "./libraries/AegisDFFMigrationLib.sol";
-import { AegisDFFUnlockExecutor } from "./libraries/AegisDFFUnlockExecutor.sol";
-import { AegisUnlockHandler } from "./libraries/AegisUnlockHandler.sol";
+import { AegisDFFRedeemLibV2 } from "./libraries/AegisDFFRedeemLibV2.sol";
+import { AegisDFFPositionLib } from "./libraries/AegisDFFPositionLib.sol";
+import { AegisDFFTwapGuard } from "./libraries/AegisDFFTwapGuard.sol";
 
 /// @title AegisDFF
-/// @notice Simplified vault that manages Uniswap v4 positions directly via unlock callbacks
-contract AegisDFF is ERC4626, Ownable2Step, IUnlockCallback, IAegisErrors, IERC721Receiver, ReentrancyGuard {
+/// @notice Vault that manages Uniswap v4 positions via PositionManager NFTs
+contract AegisDFF is ERC4626, Ownable2Step, IAegisErrors, IERC721Receiver, ReentrancyGuard {
   using PoolIdLibrary for PoolKey;
   using CurrencyLibrary for Currency;
   using SafeERC20 for IERC20;
+  using PositionInfoLibrary for PositionInfo;
 
   uint8 public constant MAX_POOLS = 5;
   uint256 public constant MAX_BPS = 10_000;
   address internal constant PERMIT2_CANONICAL = 0x000000000022D473030F116dDEE9F6B43aC78BA3;
 
   IAllowanceTransfer public immutable PERMIT2;
+  IPoolManager public immutable POOL_MANAGER;
+  IPositionManager public immutable POSITION_MANAGER;
+  IAegisRouterV1 public immutable AEGIS_ROUTER;
   uint256 public immutable REBALANCE_START;
-  IPositionManager public immutable positionManager;
 
   // ---------- Events ----------
   event PoolAdded(PoolId indexed poolId, uint8 indexed idx, PoolKey key);
@@ -97,10 +95,19 @@ contract AegisDFF is ERC4626, Ownable2Step, IUnlockCallback, IAegisErrors, IERC7
   );
   event RedeemIdleShare(address indexed owner, address indexed receiver, uint256 sharesBurned, uint256 agAmount);
   event FeesCollected(PoolId indexed poolId, uint256 amountToken0, uint256 amountToken1);
+  event PoolMigrated(
+    PoolId indexed dfmPoolId,
+    PoolId indexed enginePoolId,
+    uint256 agRecovered,
+    uint256 otherRecovered,
+    uint128 baseLiquidity,
+    uint128 limitLiquidity
+  );
   error HighVolatility(int24 twapTick, int24 spotTick, uint256 threshold);
   error UnexpectedNftSender(address sender);
   error NftLiquidityZero();
   error NftAgShortfall();
+  error ZeroLiquidity();
 
   constructor(
     IERC20Metadata asset_,
@@ -108,7 +115,8 @@ contract AegisDFF is ERC4626, Ownable2Step, IUnlockCallback, IAegisErrors, IERC7
     IAllowanceTransfer overridePermit2,
     uint256 rebalanceStart_,
     IPoolManager poolManager_,
-    IPositionManager positionManager_
+    IPositionManager positionManager_,
+    IAegisRouterV1 aegisRouter_
   )
     ERC20(string.concat("Aegis DFF-", chain_), string.concat("AGFF-", chain_))
     ERC4626(IERC20(address(asset_)))
@@ -117,11 +125,14 @@ contract AegisDFF is ERC4626, Ownable2Step, IUnlockCallback, IAegisErrors, IERC7
     if (rebalanceStart_ < block.timestamp) revert InvalidStart();
     if (address(poolManager_) == address(0)) revert PoolManagerNotSet();
     if (address(positionManager_) == address(0)) revert PositionManagerNotSet();
+    if (address(aegisRouter_) == address(0)) revert AegisRouterNotSet();
+    
+    POOL_MANAGER = poolManager_;
+    POSITION_MANAGER = positionManager_;
+    AEGIS_ROUTER = aegisRouter_;
     REBALANCE_START = rebalanceStart_;
-    positionManager = positionManager_;
 
     AegisDFFStorage.Layout storage stor = _layout();
-    stor.poolManager = poolManager_;
     stor.twapPeriod = 60;
     stor.twapMaxTicks = 50;
     stor.redeemTwapPeriod = 60;  // 1 minute TWAP
@@ -145,7 +156,7 @@ contract AegisDFF is ERC4626, Ownable2Step, IUnlockCallback, IAegisErrors, IERC7
 
   /// @notice Returns the Uniswap V4 PoolManager contract address
   function poolManager() public view returns (IPoolManager) {
-    return _layout().poolManager;
+    return POOL_MANAGER;
   }
 
   /// @notice Returns the pool ID at the given index in the active pools array
@@ -340,11 +351,21 @@ contract AegisDFF is ERC4626, Ownable2Step, IUnlockCallback, IAegisErrors, IERC7
       used: true,
       variant: config.variant,
       key: key,
-      posBase: AegisTypes.PositionInfo({ tickLower: 0, tickUpper: 0, liquidity: 0, salt: bytes32(0) }),
-      posLimit: AegisTypes.PositionInfo({ tickLower: 0, tickUpper: 0, liquidity: 0, salt: bytes32(0) }),
+      posBase: AegisTypes.PositionInfo({ tokenId: 0 }),
+      posLimit: AegisTypes.PositionInfo({ tokenId: 0 }),
       alignedTick: 0,
       engine: config.engine
     });
+
+    // Approve both tokens for PositionManager and AegisRouter via Permit2
+    // This is done once per pool to avoid redundant approvals during rebalancing
+    // First approve tokens to Permit2, then grant Permit2 allowances
+    IERC20(c0).approve(address(PERMIT2), type(uint256).max);
+    IERC20(c1).approve(address(PERMIT2), type(uint256).max);
+    PERMIT2.approve(c0, address(POSITION_MANAGER), type(uint160).max, type(uint48).max);
+    PERMIT2.approve(c1, address(POSITION_MANAGER), type(uint160).max, type(uint48).max);
+    PERMIT2.approve(c0, address(AEGIS_ROUTER), type(uint160).max, type(uint48).max);
+    PERMIT2.approve(c1, address(AEGIS_ROUTER), type(uint160).max, type(uint48).max);
 
     emit PoolAdded(pid, idx, key);
   }
@@ -386,98 +407,177 @@ contract AegisDFF is ERC4626, Ownable2Step, IUnlockCallback, IAegisErrors, IERC7
 
   // ---------- Liquidity management ----------
 
-  /// @notice Initializes a pool with initial liquidity at a specific price and range (owner only)
+  /// @notice Seeds a pool by minting a limit position from closest tick on AG side to infinity
   /// @param pid The pool ID to seed
-  /// @param sqrtPriceX96IfNeeded The initial sqrt price if the pool needs initialization (0 if already initialized)
   /// @param agAmount The amount of AG tokens to deploy
-  /// @param tickLower The lower tick of the initial position
-  /// @param tickUpper The upper tick of the initial position
-  /// @return liquidity The amount of liquidity minted
-  function seedPool(PoolId pid, uint160 sqrtPriceX96IfNeeded, uint256 agAmount, int24 tickLower, int24 tickUpper)
+  /// @return tokenId The minted NFT tokenId stored in limitTokenId
+  function seedPool(PoolId pid, uint256 agAmount)
     external
     onlyOwner
-    returns (uint128 liquidity)
+    returns (uint256 tokenId)
   {
-    liquidity =
-      AegisDFFLiquidityLib.seedPool(pid, sqrtPriceX96IfNeeded, agAmount, tickLower, tickUpper, _engineContext());
-  }
-
-  /// @notice Seeds a pool using liquidity migrated from an approved Uniswap v4 position NFT (owner only)
-  /// @param pid The pool ID to seed
-  /// @param tokenId The Uniswap v4 position NFT that holds the bootstrap liquidity
-  /// @param tickLower Lower tick of the new vault-controlled seed position
-  /// @param tickUpper Upper tick of the new vault-controlled seed position
-  /// @return liquidity The amount of liquidity minted for the vault-controlled position
-  function seedPoolFromPositionNft(
-    PoolId pid,
-    uint256 tokenId,
-    int24 tickLower,
-    int24 tickUpper
-  ) external onlyOwner returns (uint128 liquidity) {
     AegisDFFStorage.Layout storage stor = _layout();
     AegisTypes.PoolSlot storage slot = stor.pools[pid];
     if (!slot.used) revert UnknownPool();
-    if (slot.posBase.liquidity != 0 || slot.posLimit.liquidity != 0) revert ActivePositions();
-
-    IPositionManager pm = positionManager;
-    IERC721(address(pm)).safeTransferFrom(msg.sender, address(this), tokenId);
-
-    (PoolKey memory nftKey,) = pm.getPoolAndPositionInfo(tokenId);
-    if (PoolId.unwrap(pid) != PoolId.unwrap(nftKey.toId())) revert PoolTokenMismatch();
-
-    uint128 nftLiquidity = pm.getPositionLiquidity(tokenId);
-    if (nftLiquidity == 0) revert NftLiquidityZero();
-
+    
+    // Check pool is registered and has no existing positions
+    if (slot.posBase.tokenId != 0 || slot.posLimit.tokenId != 0) revert ActivePositions();
+    
+    // Get current pool state
+    (uint160 sqrtPriceX96, int24 tick,,) = StateLibrary.getSlot0(POOL_MANAGER, pid);
+    if (sqrtPriceX96 == 0) revert PoolNotInitialized();
+    
+    // Determine if AG is token0
     address agToken = asset();
-    address token0 = Currency.unwrap(nftKey.currency0);
-    address token1 = Currency.unwrap(nftKey.currency1);
-    if (token0 != agToken && token1 != agToken) revert PoolTokenMismatch();
-    address otherToken = token0 == agToken ? token1 : token0;
-
-    uint256 agBalanceBefore = IERC20(agToken).balanceOf(address(this));
-    _dismantlePosition(pm, tokenId, nftLiquidity, nftKey);
-
-    uint256 agBalanceAfter = IERC20(agToken).balanceOf(address(this));
-    if (agBalanceAfter <= agBalanceBefore) revert NftAgShortfall();
-    uint256 agRecovered = agBalanceAfter - agBalanceBefore;
-
-    uint256 otherBalanceAfter = IERC20(otherToken).balanceOf(address(this));
-
-    liquidity = AegisDFFLiquidityLib.seedPool(pid, 0, agRecovered, tickLower, tickUpper, _engineContext());
-
-    emit PoolSeededFromNft(pid, tokenId, agRecovered, otherBalanceAfter, liquidity, tickLower, tickUpper);
+    address currency0 = Currency.unwrap(slot.key.currency0);
+    bool agIsToken0 = currency0 == agToken;
+    
+    // Calculate range: from closest tick on AG side to infinity
+    // Must be at least 1 full tick spacing away from current tick
+    int24 tickSpacing = slot.key.tickSpacing;
+    int24 tickLower;
+    int24 tickUpper;
+    int24 alignedTick = (tick / tickSpacing) * tickSpacing;
+    
+    if (agIsToken0) {
+      // AG is token0, position should be above current price
+      // Start from 1 spacing above aligned tick
+      tickLower = alignedTick + tickSpacing;
+      tickUpper = TickMath.MAX_TICK - (TickMath.MAX_TICK % tickSpacing);
+    } else {
+      // AG is token1, position should be below current price
+      // End at 1 spacing below aligned tick
+      tickLower = TickMath.MIN_TICK - (TickMath.MIN_TICK % tickSpacing);
+      tickUpper = alignedTick - tickSpacing;
+    }
+    
+    // Calculate liquidity for one-sided position
+    uint128 liquidity = AegisDFFPositionLib.getLiquidityForSingleSide(
+      sqrtPriceX96, tickLower, tickUpper, agAmount, agIsToken0
+    );
+    if (liquidity == 0) revert ZeroLiquidity();
+    
+    // Approve Permit2 and PositionManager to spend AG tokens
+    IERC20(agToken).approve(address(PERMIT2), type(uint256).max);
+    PERMIT2.approve(agToken, address(POSITION_MANAGER), type(uint160).max, type(uint48).max);
+    
+    // Mint position via PositionManager
+    tokenId = AegisDFFPositionLib.mintPosition(
+      POSITION_MANAGER,
+      slot.key,
+      tickLower,
+      tickUpper,
+      uint256(liquidity),
+      agIsToken0 ? uint128(agAmount) : 0,
+      agIsToken0 ? 0 : uint128(agAmount),
+      address(this)
+    );
+    
+    // Store tokenId in limit position
+    slot.posLimit.tokenId = tokenId;
+    
+    emit PoolSeeded(pid, agAmount, liquidity, tickLower, tickUpper, bytes32(tokenId));
   }
 
-  /// @notice Mints liquidity in custom base and limit ranges (owner only)
-  /// @param pid The pool ID
-  /// @param baseLower Lower tick for base position
-  /// @param baseUpper Upper tick for base position
-  /// @param limitLower Lower tick for limit position
-  /// @param limitUpper Upper tick for limit position
-  /// @param agBudget Total AG tokens to deploy across both positions
-  /// @return baseLiquidity Liquidity minted in base position
-  /// @return limitLiquidity Liquidity minted in limit position
-  function mintArbitraryRange(
-    PoolId pid,
-    int24 baseLower,
-    int24 baseUpper,
-    int24 limitLower,
-    int24 limitUpper,
-    uint256 agBudget
-  ) external onlyOwner returns (uint128 baseLiquidity, uint128 limitLiquidity) {
-    (baseLiquidity, limitLiquidity) = AegisDFFLiquidityLib.mintArbitraryRange(
-        pid, baseLower, baseUpper, limitLower, limitUpper, agBudget, REBALANCE_START, _engineContext()
-      );
+  /// @notice Seeds a pool by transferring an existing position NFT into the vault
+  /// @param pid The pool ID to seed
+  /// @param tokenId The Uniswap v4 position NFT to transfer (user must approve vault first)
+  function seedPoolFromPosition(PoolId pid, uint256 tokenId) external onlyOwner {
+    AegisDFFStorage.Layout storage stor = _layout();
+    AegisTypes.PoolSlot storage slot = stor.pools[pid];
+    if (!slot.used) revert UnknownPool();
+    
+    // Check pool has no existing positions
+    if (slot.posBase.tokenId != 0 || slot.posLimit.tokenId != 0) revert ActivePositions();
+    
+    // Get current pool state
+    (uint160 sqrtPriceX96,,,) = StateLibrary.getSlot0(POOL_MANAGER, pid);
+    if (sqrtPriceX96 == 0) revert PoolNotInitialized();
+    
+    // Transfer NFT from user to vault
+    IERC721(address(POSITION_MANAGER)).safeTransferFrom(msg.sender, address(this), tokenId);
+    
+    // Verify position matches the pool
+    (PoolKey memory nftKey,) = POSITION_MANAGER.getPoolAndPositionInfo(tokenId);
+    if (PoolId.unwrap(pid) != PoolId.unwrap(nftKey.toId())) revert PoolTokenMismatch();
+    
+    // Verify position has liquidity
+    uint128 liquidity = POSITION_MANAGER.getPositionLiquidity(tokenId);
+    if (liquidity == 0) revert NftLiquidityZero();
+    
+    // Store tokenId in limit position (seeding always goes to limit)
+    slot.posLimit.tokenId = tokenId;
+    
+    emit PoolSeededFromNft(pid, tokenId, 0, 0, liquidity, 0, 0);
   }
 
   /// @notice Rebalances a pool to full range with optional tail position (owner only)
-  /// @dev Closes existing positions, performs swap if needed, and deploys new full range position
+  /// @dev Closes existing positions and deploys new full range + limit positions
   /// @param pid The pool ID to rebalance
   /// @return baseLiquidity Liquidity in the new base position
-  /// @return tailLiquidity Liquidity in the new tail position (if any)
-  function rebalanceFullRange(PoolId pid) external onlyOwner returns (uint128 baseLiquidity, uint128 tailLiquidity) {
-    (baseLiquidity, tailLiquidity) =
-      AegisDFFLiquidityLib.rebalanceFullRange(pid, REBALANCE_START, address(this), _engineContext());
+  /// @return limitLiquidity Liquidity in the new limit position (if any)
+  function rebalanceFullRange(PoolId pid) external onlyOwner returns (uint128 baseLiquidity, uint128 limitLiquidity) {
+    if (block.timestamp < REBALANCE_START) revert RebalanceNotStarted();
+    
+    AegisDFFStorage.Layout storage stor = _layout();
+    AegisTypes.PoolSlot storage slot = stor.pools[pid];
+    if (!slot.used) revert UnknownPool();
+    
+    // Rebalance via library (0, 0 for both means full range base with auto-tail limit)
+    (baseLiquidity, limitLiquidity) = AegisDFFPositionLib.rebalanceVault(
+      POOL_MANAGER,
+      POSITION_MANAGER,
+      PERMIT2,
+      AEGIS_ROUTER,
+      asset(),
+      slot,
+      pid,
+      0, // baseLower (0 = full range)
+      0, // baseUpper (0 = full range)
+      0, // limitLower (0 = auto-calculate tail)
+      0  // limitUpper (0 = auto-calculate tail)
+    );
+    
+    emit Rebalanced(pid, baseLiquidity, limitLiquidity);
+  }
+
+  /// @notice Rebalances a pool to arbitrary range with optional tail position (owner only)
+  /// @dev Closes existing positions and deploys new custom range + limit positions
+  /// @param pid The pool ID to rebalance
+  /// @param baseLower Lower tick for base position
+  /// @param baseUpper Upper tick for base position
+  /// @return baseLiquidity Liquidity in the new base position
+  /// @return limitLiquidity Liquidity in the new limit position (if any)
+  function rebalanceArbitraryRange(PoolId pid, int24 baseLower, int24 baseUpper)
+    external
+    onlyOwner
+    returns (uint128 baseLiquidity, uint128 limitLiquidity)
+  {
+    if (block.timestamp < REBALANCE_START) revert RebalanceNotStarted();
+    
+    AegisDFFStorage.Layout storage stor = _layout();
+    AegisTypes.PoolSlot storage slot = stor.pools[pid];
+    if (!slot.used) revert UnknownPool();
+    
+    // Enforce TWAP guard before rebalancing
+    AegisDFFTwapGuard.enforceRebalanceTwapGuard(POOL_MANAGER, stor, pid, slot);
+    
+    // Rebalance via library with custom range (0, 0 for limit = auto-calculate tail)
+    (baseLiquidity, limitLiquidity) = AegisDFFPositionLib.rebalanceVault(
+      POOL_MANAGER,
+      POSITION_MANAGER,
+      PERMIT2,
+      AEGIS_ROUTER,
+      asset(),
+      slot,
+      pid,
+      baseLower,
+      baseUpper,
+      0, // limitLower (0 = auto-calculate tail)
+      0  // limitUpper (0 = auto-calculate tail)
+    );
+    
+    emit Rebalanced(pid, baseLiquidity, limitLiquidity);
   }
 
   /// @notice Collects accrued fees for the stored base and/or limit positions in a pool (owner only)
@@ -489,43 +589,160 @@ contract AegisDFF is ERC4626, Ownable2Step, IUnlockCallback, IAegisErrors, IERC7
     AegisTypes.PoolSlot storage slot = stor.pools[pid];
     if (!slot.used) revert UnknownPool();
 
-    bytes memory payload = AegisParams.encodeCollect(
-      AegisParams.CollectParams({ pid: pid, recipient: address(this), collectBase: true, collectLimit: true })
-    );
+    address token0 = Currency.unwrap(slot.key.currency0);
+    address token1 = Currency.unwrap(slot.key.currency1);
+    
+    uint256 balance0Before = IERC20(token0).balanceOf(address(this));
+    uint256 balance1Before = IERC20(token1).balanceOf(address(this));
 
-    bytes memory response = stor.poolManager.unlock(payload);
-    AegisUnlockHandler.CollectResult memory decoded = abi.decode(response, (AegisUnlockHandler.CollectResult));
-    emit FeesCollected(pid, decoded.amountToken0, decoded.amountToken1);
-    return (decoded.amountToken0, decoded.amountToken1);
+    // Collect from base position if exists
+    if (slot.posBase.tokenId != 0) {
+      AegisDFFPositionLib.collectFees(POSITION_MANAGER, slot.key, slot.posBase.tokenId);
+    }
+
+    // Collect from limit position if exists
+    if (slot.posLimit.tokenId != 0) {
+      AegisDFFPositionLib.collectFees(POSITION_MANAGER, slot.key, slot.posLimit.tokenId);
+    }
+
+    amountToken0 = IERC20(token0).balanceOf(address(this)) - balance0Before;
+    amountToken1 = IERC20(token1).balanceOf(address(this)) - balance1Before;
+    
+    emit FeesCollected(pid, amountToken0, amountToken1);
   }
 
   // ---------- Migration ----------
 
   /// @notice Migrates liquidity from a DFM pool to an Engine pool (owner only)
-  /// @dev Closes positions in the DFM pool and deploys them to the Engine pool
-  /// @param dfmPid The source DFM pool ID
-  /// @param enginePid The destination Engine pool ID
-  /// @return baseLiquidity The amount of base liquidity created in engine
-  /// @return tailLiquidity The amount of tail liquidity created
-  function migratePoolToEngine(PoolId dfmPid, PoolId enginePid)
+  /// @dev Closes DFM positions, removes DFM pool, adds Engine pool, and deploys liquidity
+  /// @param dfmPid The source DFM pool ID to migrate from
+  /// @param engineKey The PoolKey for the new Engine pool
+  /// @return baseLiquidity The amount of base liquidity created in engine (shares for full range)
+  /// @return limitLiquidity The amount of tail liquidity created
+  function migratePoolToEngine(PoolId dfmPid, PoolKey calldata engineKey)
     external
     onlyOwner
-    returns (uint128 baseLiquidity, uint128 tailLiquidity)
+    returns (uint128 baseLiquidity, uint128 limitLiquidity)
   {
-    (baseLiquidity, tailLiquidity) = AegisDFFMigrationLib.migratePoolToEngine(
-      dfmPid, enginePid, asset(), address(this), _engineContext(), REBALANCE_START
+    if (block.timestamp < REBALANCE_START) revert RebalanceNotStarted();
+    
+    AegisDFFStorage.Layout storage stor = _layout();
+    AegisTypes.PoolSlot storage dfmSlot = stor.pools[dfmPid];
+    
+    // Validate DFM pool exists and is correct variant
+    if (!dfmSlot.used) revert UnknownPool();
+    if (dfmSlot.variant != AegisTypes.HookVariant.DFM) revert InvalidHookVariant();
+    
+    // Validate engine key is for an Engine hook
+    AegisDFFStorage.HookConfig memory engineConfig = stor.hookConfigs[address(engineKey.hooks)];
+    if (!engineConfig.allowed) revert HookNotAllowed();
+    if (engineConfig.variant != AegisTypes.HookVariant.Engine) revert InvalidHookVariant();
+    
+    // Ensure both pools use the same token pair
+    address agToken = asset();
+    address dfmCurrency0 = Currency.unwrap(dfmSlot.key.currency0);
+    address dfmCurrency1 = Currency.unwrap(dfmSlot.key.currency1);
+    address engineCurrency0 = Currency.unwrap(engineKey.currency0);
+    address engineCurrency1 = Currency.unwrap(engineKey.currency1);
+    
+    if (dfmCurrency0 != engineCurrency0 || dfmCurrency1 != engineCurrency1) {
+      revert InvalidMigration();
+    }
+    
+    bool agIsToken0 = dfmCurrency0 == agToken;
+    address otherToken = agIsToken0 ? dfmCurrency1 : dfmCurrency0;
+    
+    // Snapshot balances before migration (for event reporting)
+    uint256 agBefore = IERC20(agToken).balanceOf(address(this));
+    uint256 otherBefore = IERC20(otherToken).balanceOf(address(this));
+    
+    // Transfer DFM position tokenIds to new engine slot (rebalanceVault will pull them)
+    uint256 baseTokenId = dfmSlot.posBase.tokenId;
+    uint256 limitTokenId = dfmSlot.posLimit.tokenId;
+    
+    // Clear DFM slot positions before removing pool
+    dfmSlot.posBase.tokenId = 0;
+    dfmSlot.posLimit.tokenId = 0;
+    
+    // Remove DFM pool from vault
+    uint8 dfmIdx = _removePool(stor, dfmPid, address(this));
+    
+    // Add engine pool to vault with transferred position tokenIds
+    PoolId enginePid = engineKey.toId();
+    if (stor.pools[enginePid].used) revert PoolAlreadyExists();
+    if (stor.poolCount >= MAX_POOLS) revert MaxPoolsExceeded();
+    
+    uint8 engineIdx = stor.poolCount;
+    stor.poolIds[engineIdx] = enginePid;
+    stor.poolIndex[enginePid] = engineIdx;
+    stor.poolCount = engineIdx + 1;
+    
+    stor.pools[enginePid] = AegisTypes.PoolSlot({
+      used: true,
+      variant: AegisTypes.HookVariant.Engine,
+      key: engineKey,
+      posBase: AegisTypes.PositionInfo({ tokenId: baseTokenId }),
+      posLimit: AegisTypes.PositionInfo({ tokenId: limitTokenId }),
+      alignedTick: 0,
+      engine: engineConfig.engine
+    });
+    
+    // Approve both tokens to Permit2 first, then grant Permit2 allowances for PositionManager and AegisRouter
+    IERC20(engineCurrency0).approve(address(PERMIT2), type(uint256).max);
+    IERC20(engineCurrency1).approve(address(PERMIT2), type(uint256).max);
+    PERMIT2.approve(engineCurrency0, address(POSITION_MANAGER), type(uint160).max, type(uint48).max);
+    PERMIT2.approve(engineCurrency1, address(POSITION_MANAGER), type(uint160).max, type(uint48).max);
+    PERMIT2.approve(engineCurrency0, address(AEGIS_ROUTER), type(uint160).max, type(uint48).max);
+    PERMIT2.approve(engineCurrency1, address(AEGIS_ROUTER), type(uint160).max, type(uint48).max);
+    
+    // Deploy to engine pool (full range + tail)
+    // rebalanceVault will pull the transferred DFM positions and redeploy to engine
+    AegisTypes.PoolSlot storage engineSlot = stor.pools[enginePid];
+    (baseLiquidity, limitLiquidity) = AegisDFFPositionLib.rebalanceVault(
+      POOL_MANAGER,
+      POSITION_MANAGER,
+      PERMIT2,
+      AEGIS_ROUTER,
+      agToken,
+      engineSlot,
+      enginePid,
+      0, // baseLower (0 = full range)
+      0, // baseUpper (0 = full range)
+      0, // limitLower (0 = auto-calculate tail)
+      0  // limitUpper (0 = auto-calculate tail)
     );
+    
+
+    uint256 agRecovered = IERC20(agToken).balanceOf(address(this)) > agBefore 
+      ? IERC20(agToken).balanceOf(address(this)) - agBefore 
+      : 0;
+    uint256 otherRecovered = IERC20(otherToken).balanceOf(address(this)) > otherBefore
+      ? IERC20(otherToken).balanceOf(address(this)) - otherBefore
+      : 0;
+    
+    emit PoolRemoved(dfmPid, dfmIdx);
+    emit PoolAdded(enginePid, engineIdx, engineKey);
+    emit PoolMigrated(dfmPid, enginePid, agRecovered, otherRecovered, baseLiquidity, limitLiquidity);
   }
 
-  /// @notice Closes all base, limit, and engine exposure for a pool without redeploying (owner only)
+  /// @notice Closes all base and limit positions for a pool without redeploying (owner only)
   /// @param pid Pool ID to dismantle
   function dismantlePositions(PoolId pid) external onlyOwner {
     AegisDFFStorage.Layout storage stor = _layout();
     AegisTypes.PoolSlot storage slot = stor.pools[pid];
     if (!slot.used) revert UnknownPool();
 
-    bytes memory payload = AegisParams.encodeDismantle(AegisParams.DismantleParams({ pid: pid }));
-    stor.poolManager.unlock(payload);
+    // Pull base position if exists
+    if (slot.posBase.tokenId != 0) {
+      AegisDFFPositionLib.pullPosition(POSITION_MANAGER, slot, slot.posBase.tokenId);
+      slot.posBase.tokenId = 0;
+    }
+
+    // Pull limit position if exists
+    if (slot.posLimit.tokenId != 0) {
+      AegisDFFPositionLib.pullPosition(POSITION_MANAGER, slot, slot.posLimit.tokenId);
+      slot.posLimit.tokenId = 0;
+    }
   }
 
   // ---------- Redemption ----------
@@ -554,8 +771,8 @@ contract AegisDFF is ERC4626, Ownable2Step, IUnlockCallback, IAegisErrors, IERC7
     }
 
     uint256 supply = totalSupply();
-    AegisDFFRedeemLib.RedeemContext memory ctx = _buildRedeemContext(receiver, owner, shares, supply);
-    idleAgClaimed = AegisDFFRedeemLib.redeemFromPositions(ctx);
+    AegisDFFRedeemLibV2.RedeemContext memory ctx = _buildRedeemContextV2(receiver, owner, shares, supply);
+    idleAgClaimed = AegisDFFRedeemLibV2.redeemFromPositions(ctx);
     _burn(ctx.owner, ctx.shares);
 
     if (idleAgClaimed > 0) {
@@ -663,17 +880,6 @@ contract AegisDFF is ERC4626, Ownable2Step, IUnlockCallback, IAegisErrors, IERC7
     return shares;
   }
 
-  // ---------- Unlock callback ----------
-
-  /// @notice Uniswap V4 unlock callback - handles all pool interactions within the unlock context
-  /// @dev Validates the caller, enforces TWAP guard for rebalances, and delegates to unlock handler
-  /// @param data Encoded action and parameters for the unlock operation
-  /// @return Encoded result from the unlock handler
-  function unlockCallback(bytes calldata data) external override returns (bytes memory) {
-    if (msg.sender != address(poolManager())) revert OnlyPoolManager();
-    return AegisDFFUnlockExecutor.execute(data, asset(), PERMIT2);
-  }
-
   // ---------- Internal helpers ----------
 
   /// @dev Internal redemption logic that converts all withdrawn tokens to AG before returning
@@ -689,12 +895,10 @@ contract AegisDFF is ERC4626, Ownable2Step, IUnlockCallback, IAegisErrors, IERC7
     if (supply == 0) revert NoSharesOutstanding();
     if (shares > supply) revert RedeemExceedsSupply();
 
-    AegisDFFRedeemLib.RedeemContext memory ctx = _buildRedeemContext(receiver, owner, shares, supply);
+    AegisDFFRedeemLibV2.RedeemContext memory ctx = _buildRedeemContextV2(receiver, owner, shares, supply);
 
     uint256 agBalanceBefore = IERC20(agToken).balanceOf(address(this));
-    // Pull idle non-AG into AG first so the later pool settle only needs to track deltas.
-    uint256 agFromIdle = AegisDFFRedeemLib.convertIdleNonAgToAg(ctx);
-    uint256 agFromPools = agFromIdle + AegisDFFRedeemLib.redeemToAsset(ctx);
+    uint256 agFromPools = AegisDFFRedeemLibV2.redeemToAsset(ctx);
     uint256 idleAgShare = Math.mulDiv(agBalanceBefore, shares, supply);
 
     assets = agFromPools + idleAgShare;
@@ -730,22 +934,23 @@ contract AegisDFF is ERC4626, Ownable2Step, IUnlockCallback, IAegisErrors, IERC7
   }
 
   function onERC721Received(address, address, uint256, bytes calldata) external view override returns (bytes4) {
-    if (msg.sender != address(positionManager)) revert UnexpectedNftSender(msg.sender);
+    if (msg.sender != address(POSITION_MANAGER)) revert UnexpectedNftSender(msg.sender);
     return IERC721Receiver.onERC721Received.selector;
   }
 
   /// @dev Constructs a redemption context with all necessary parameters for the redeem libraries
-  function _buildRedeemContext(address receiver, address owner, uint256 shares, uint256 supply)
+  function _buildRedeemContextV2(address receiver, address owner, uint256 shares, uint256 supply)
     internal
     view
-    returns (AegisDFFRedeemLib.RedeemContext memory ctx)
+    returns (AegisDFFRedeemLibV2.RedeemContext memory ctx)
   {
     ctx.agToken = asset();
     ctx.supply = supply;
     ctx.receiver = receiver;
     ctx.owner = owner;
     ctx.shares = shares;
-    ctx.engineCtx = _engineContext();
+    ctx.positionManager = POSITION_MANAGER;
+    ctx.poolManager = poolManager();
   }
 
   /// @dev Extracts the pool ID from encoded unlock callback data based on the action type
@@ -764,13 +969,14 @@ contract AegisDFF is ERC4626, Ownable2Step, IUnlockCallback, IAegisErrors, IERC7
     AegisTypes.PoolSlot storage slot = stor.pools[pid];
     if (!slot.used) revert UnknownPool();
 
-      // Reject if either the base or limit range still holds liquidity.
-      if (slot.posBase.liquidity != 0 || slot.posLimit.liquidity != 0) revert ActivePositions();
-      // Engine variants also need to verify that the vault no longer owns engine shares.
-      if (slot.variant == AegisTypes.HookVariant.Engine) {
-        (uint256 shareBalance,) = AegisDFFEngineLib.shareInfo(slot, pid, vault);
-        if (shareBalance != 0) revert ActivePositions();
-      }
+    // Reject if either the base or limit position still exists
+    if (slot.posBase.tokenId != 0 || slot.posLimit.tokenId != 0) revert ActivePositions();
+    
+    // Engine variants also need to verify that the vault no longer owns engine shares.
+    if (slot.variant == AegisTypes.HookVariant.Engine) {
+      (uint256 shareBalance,) = AegisDFFEngineLib.shareInfo(slot, pid, vault);
+      if (shareBalance != 0) revert ActivePositions();
+    }
 
     // Remove the pool ID from the packed array using swap-and-pop.
     idx = stor.poolIndex[pid];
@@ -800,10 +1006,9 @@ contract AegisDFF is ERC4626, Ownable2Step, IUnlockCallback, IAegisErrors, IERC7
   function _computeTotalAssets(address agToken) private view returns (uint256) {
     AegisDFFStorage.Layout storage stor = _layout();
     uint8 n = stor.poolCount;
-    IPoolManager manager = stor.poolManager;
 
     uint256 agTotal = IERC20(agToken).balanceOf(address(this));
-    if (n == 0 || address(manager) == address(0)) {
+    if (n == 0 || address(POOL_MANAGER) == address(0)) {
       return agTotal;
     }
 
@@ -818,7 +1023,7 @@ contract AegisDFF is ERC4626, Ownable2Step, IUnlockCallback, IAegisErrors, IERC7
 
     AegisDFFEngineLib.EngineContext memory engineCtx = _engineContext();
     for (uint8 i = 0; i < n; ++i) {
-      _processPoolAssets(stor, manager, i, ctx, engineCtx);
+      _processPoolAssets(stor, POOL_MANAGER, i, ctx, engineCtx);
     }
 
     ctx.agTotal += _calculateIdleTokenValues(ctx.countedTokens, ctx.numerators, ctx.denominators, ctx.counted);
@@ -842,8 +1047,8 @@ contract AegisDFF is ERC4626, Ownable2Step, IUnlockCallback, IAegisErrors, IERC7
     uint256 priceX192 = uint256(sqrtPriceX96) * uint256(sqrtPriceX96);
     bool agIsToken0 = Currency.unwrap(slot.key.currency0) == ctx.agToken;
 
-    ctx.agTotal += _positionAgValue(slot.posBase, sqrtPriceX96, priceX192, agIsToken0);
-    ctx.agTotal += _positionAgValue(slot.posLimit, sqrtPriceX96, priceX192, agIsToken0);
+    ctx.agTotal += _positionAgValue(slot.posBase, sqrtPriceX96, priceX192, agIsToken0, POSITION_MANAGER);
+    ctx.agTotal += _positionAgValue(slot.posLimit, sqrtPriceX96, priceX192, agIsToken0, POSITION_MANAGER);
 
     if (slot.variant == AegisTypes.HookVariant.Engine) {
       ctx.agTotal += AegisDFFEngineLib.assetValue(slot, pid, engineCtx, sqrtPriceX96, priceX192, agIsToken0);
@@ -891,13 +1096,23 @@ contract AegisDFF is ERC4626, Ownable2Step, IUnlockCallback, IAegisErrors, IERC7
     AegisTypes.PositionInfo memory pos,
     uint160 sqrtPriceX96,
     uint256 priceX192,
-    bool agIsToken0
-  ) private pure returns (uint256) {
-    if (pos.liquidity == 0) return 0;
-    uint160 sqrtLower = TickMath.getSqrtPriceAtTick(pos.tickLower);
-    uint160 sqrtUpper = TickMath.getSqrtPriceAtTick(pos.tickUpper);
+    bool agIsToken0,
+    IPositionManager pm
+  ) private view returns (uint256) {
+    if (pos.tokenId == 0) return 0;
+    
+    // Get position info from PositionManager
+    uint128 liquidity = pm.getPositionLiquidity(pos.tokenId);
+    if (liquidity == 0) return 0;
+    
+    (, PositionInfo posInfo) = pm.getPoolAndPositionInfo(pos.tokenId);
+    int24 tickLower = posInfo.tickLower();
+    int24 tickUpper = posInfo.tickUpper();
+    
+    uint160 sqrtLower = TickMath.getSqrtPriceAtTick(tickLower);
+    uint160 sqrtUpper = TickMath.getSqrtPriceAtTick(tickUpper);
     (uint256 amount0, uint256 amount1) =
-      LiquidityAmounts.getAmountsForLiquidity(sqrtPriceX96, sqrtLower, sqrtUpper, pos.liquidity);
+      LiquidityAmounts.getAmountsForLiquidity(sqrtPriceX96, sqrtLower, sqrtUpper, liquidity);
     return _tokenPairToAg(amount0, amount1, priceX192, agIsToken0);
   }
 
@@ -931,75 +1146,6 @@ contract AegisDFF is ERC4626, Ownable2Step, IUnlockCallback, IAegisErrors, IERC7
   /// @dev Enforces TWAP guard for redeem/withdraw by checking all active pools
   /// @dev Compares current tick against two TWAP timeframes to prevent manipulation
   function _enforceRedeemTwapGuard() private view {
-    AegisDFFStorage.Layout storage stor = _layout();
-    
-    // Skip if guard is disabled (any parameter is zero)
-    if (stor.redeemTwapPeriod == 0 || stor.redeemAuxTwapPeriod == 0 || stor.redeemTwapMaxTicks == 0) {
-      return;
-    }
-
-    uint8 n = stor.poolCount;
-    for (uint8 i = 0; i < n; ++i) {
-      PoolId pid = stor.poolIds[i];
-      AegisTypes.PoolSlot storage slot = stor.pools[pid];
-      if (!slot.used) continue;
-
-      _checkPoolTwap(stor, pid, slot);
-    }
-  }
-
-  /// @dev Checks a single pool against both TWAP timeframes
-  function _checkPoolTwap(AegisDFFStorage.Layout storage stor, PoolId pid, AegisTypes.PoolSlot storage slot)
-    private
-    view
-  {
-    // Get TWAPs based on pool variant
-    (int24 redeemTwap, int24 auxTwap, bool success) = _getPoolTwaps(stor, slot);
-    if (!success) revert OracleUnavailable(); // Fail if oracle not available
-
-    // Get current spot tick
-    (, int24 spotTick,,) = StateLibrary.getSlot0(stor.poolManager, pid);
-
-    // Validate both TWAPs against current tick
-    _validateTwapDeviation(redeemTwap, spotTick, stor.redeemTwapMaxTicks);
-    _validateTwapDeviation(auxTwap, spotTick, stor.redeemTwapMaxTicks);
-  }
-
-  /// @dev Retrieves TWAP ticks from the appropriate oracle for the pool
-  function _getPoolTwaps(AegisDFFStorage.Layout storage stor, AegisTypes.PoolSlot storage slot)
-    private
-    view
-    returns (int24 redeemTwap, int24 auxTwap, bool success)
-  {
-    if (slot.variant == AegisTypes.HookVariant.DFM) {
-      TruncGeoOracleMulti oracle = ISpot(address(slot.key.hooks)).truncGeoOracle();
-      if (address(oracle) == address(0)) return (0, 0, false);
-      
-      (redeemTwap,) = oracle.consult(slot.key, stor.redeemTwapPeriod);
-      (auxTwap,) = oracle.consult(slot.key, stor.redeemAuxTwapPeriod);
-      return (redeemTwap, auxTwap, true);
-    }
-    
-    if (slot.variant == AegisTypes.HookVariant.Engine) {
-      IOracleManager oracleManager = IAegisHook(address(slot.key.hooks)).ORACLE_MANAGER();
-      if (address(oracleManager) == address(0)) return (0, 0, false);
-      
-      (redeemTwap,) = oracleManager.consult(slot.key, stor.redeemTwapPeriod);
-      (auxTwap,) = oracleManager.consult(slot.key, stor.redeemAuxTwapPeriod);
-      return (redeemTwap, auxTwap, true);
-    }
-    
-    return (0, 0, false); // Unknown variant
-  }
-
-  /// @dev Validates that the spot tick doesn't deviate from TWAP by more than threshold
-  function _validateTwapDeviation(int24 twapTick, int24 spotTick, uint256 maxTicks) private pure {
-    int256 diff = int256(spotTick) - int256(twapTick);
-    if (diff < 0) diff = -diff;
-    uint256 deviation = uint256(diff);
-    
-    if (deviation > maxTicks) {
-      revert HighVolatility(twapTick, spotTick, maxTicks);
-    }
+    AegisDFFTwapGuard.enforceRedeemTwapGuard(POOL_MANAGER, _layout());
   }
 }

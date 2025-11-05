@@ -11,10 +11,7 @@ library AegisTypes {
   }
 
   struct PositionInfo {
-    int24 tickLower;
-    int24 tickUpper;
-    uint128 liquidity;
-    bytes32 salt;
+    uint256 tokenId;
   }
 
   struct PoolSlot {

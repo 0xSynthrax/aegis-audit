@@ -4,6 +4,7 @@ pragma solidity ^0.8.25;
 import { SafeERC20 } from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 
 import { IERC20 } from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import { IERC20Metadata } from "@openzeppelin/contracts/token/ERC20/extensions/IERC20Metadata.sol";
 
 import { IPoolManager } from "@uniswap/v4-core/src/interfaces/IPoolManager.sol";
 import { PoolKey } from "@uniswap/v4-core/src/types/PoolKey.sol";
@@ -17,7 +18,7 @@ import { FullMath } from "@uniswap/v4-core/src/libraries/FullMath.sol";
 import { IAegisEngine } from "@solo-labs/aegis-engine/contracts/interfaces/IAegisEngine.sol";
 import { AegisStateLibrary } from "@solo-labs/aegis-engine/contracts/libraries/ae/state/AegisStateLibrary.sol";
 import { AegisTypes } from "./AegisTypes.sol";
-import { AegisParams } from "./AegisParams.sol";
+// import { AegisParams } from "./AegisParams.sol";
 import { IAegisErrors } from "../interfaces/IAegisErrors.sol";
 
 /// @notice Library for interacting with Aegis Engine hook contracts
@@ -112,28 +113,29 @@ library AegisDFFEngineLib {
     return uint128(FullMath.mulDiv(liquidity, shareBalance, totalShares));
   }
 
-  /// @notice Deposits tokens to the engine's full-range position via unlock callback
-  /// @param slot The pool's storage slot
-  /// @param pid The pool ID
-  /// @param ctx The engine context
-  /// @param agBudget Maximum AG tokens to spend
-  /// @param otherBudget Maximum other token to spend
-  /// @return liquidityMinted Amount of liquidity minted
-  /// @return agSpent Amount of AG tokens spent
-  function depositFullRange(
-    AegisTypes.PoolSlot storage slot,
-    PoolId pid,
-    EngineContext memory ctx,
-    uint256 agBudget,
-    uint256 otherBudget
-  ) internal returns (uint128 liquidityMinted, uint256 agSpent) {
-    bytes memory payload = AegisParams.encodeEngineDeposit(
-      AegisParams.EngineDepositParams({ pid: pid, agBudget: agBudget, otherBudget: otherBudget })
-    );
-    bytes memory response = ctx.poolManager.unlock(payload);
-    (liquidityMinted, agSpent) = abi.decode(response, (uint128, uint256));
-    return (liquidityMinted, agSpent);
-  }
+  // TODO: Remove AegisParams dependency
+  // /// @notice Deposits tokens to the engine's full-range position via unlock callback
+  // /// @param slot The pool's storage slot
+  // /// @param pid The pool ID
+  // /// @param ctx The engine context
+  // /// @param agBudget Maximum AG tokens to spend
+  // /// @param otherBudget Maximum other token to spend
+  // /// @return liquidityMinted Amount of liquidity minted
+  // /// @return agSpent Amount of AG tokens spent
+  // function depositFullRange(
+  //   AegisTypes.PoolSlot storage slot,
+  //   PoolId pid,
+  //   EngineContext memory ctx,
+  //   uint256 agBudget,
+  //   uint256 otherBudget
+  // ) internal returns (uint128 liquidityMinted, uint256 agSpent) {
+  //   bytes memory payload = AegisParams.encodeEngineDeposit(
+  //     AegisParams.EngineDepositParams({ pid: pid, agBudget: agBudget, otherBudget: otherBudget })
+  //   );
+  //   bytes memory response = ctx.poolManager.unlock(payload);
+  //   (liquidityMinted, agSpent) = abi.decode(response, (uint128, uint256));
+  //   return (liquidityMinted, agSpent);
+  // }
 
   /// @notice Deposits tokens to the engine's full-range position within an unlock context
   /// @dev Called from within unlock callback, handles actual deposit logic
@@ -164,69 +166,71 @@ library AegisDFFEngineLib {
     agSpent = vars.agIsToken0 ? spent0 : spent1;
   }
 
-  /// @notice Withdraws liquidity from the engine and transfers tokens to recipient
-  /// @param slot The pool's storage slot
-  /// @param pid The pool ID
-  /// @param ctx The engine context
-  /// @param liquidity Amount of liquidity to withdraw
-  /// @param recipient Address to receive the withdrawn tokens
-  /// @return amount0 Amount of token0 withdrawn
-  /// @return amount1 Amount of token1 withdrawn
-  function withdrawTo(
-    AegisTypes.PoolSlot storage slot,
-    PoolId pid,
-    EngineContext memory ctx,
-    uint128 liquidity,
-    address recipient
-  ) internal returns (uint256 amount0, uint256 amount1) {
-    bytes memory payload = AegisParams.encodeEngineWithdraw(
-      AegisParams.EngineWithdrawParams({ pid: pid, liquidity: liquidity, recipient: recipient })
-    );
-    bytes memory response = ctx.poolManager.unlock(payload);
-    return abi.decode(response, (uint256, uint256));
-  }
+  // TODO: Remove AegisParams dependency
+  // /// @notice Withdraws liquidity from the engine and transfers tokens to recipient
+  // /// @param slot The pool's storage slot
+  // /// @param pid The pool ID
+  // /// @param ctx The engine context
+  // /// @param liquidity Amount of liquidity to withdraw
+  // /// @param recipient Address to receive the withdrawn tokens
+  // /// @return amount0 Amount of token0 withdrawn
+  // /// @return amount1 Amount of token1 withdrawn
+  // function withdrawTo(
+  //   AegisTypes.PoolSlot storage slot,
+  //   PoolId pid,
+  //   EngineContext memory ctx,
+  //   uint128 liquidity,
+  //   address recipient
+  // ) internal returns (uint256 amount0, uint256 amount1) {
+  //   bytes memory payload = AegisParams.encodeEngineWithdraw(
+  //     AegisParams.EngineWithdrawParams({ pid: pid, liquidity: liquidity, recipient: recipient })
+  //   );
+  //   bytes memory response = ctx.poolManager.unlock(payload);
+  //   return abi.decode(response, (uint256, uint256));
+  // }
 
-  /// @notice Swaps non-AG tokens for AG tokens in the pool
-  /// @param slot The pool's storage slot
-  /// @param pid The pool ID
-  /// @param ctx The engine context
-  /// @param amountIn Amount of non-AG tokens to swap
-  /// @return agReceived Amount of AG tokens received from the swap
-  function swapNonAgForAg(AegisTypes.PoolSlot storage slot, PoolId pid, EngineContext memory ctx, uint256 amountIn)
-    internal
-    returns (uint256 agReceived)
-  {
-    if (amountIn == 0) return 0;
-    uint256 remaining = amountIn;
-    bool agIsToken0 = Currency.unwrap(slot.key.currency0) == ctx.asset;
-    bool zeroForOne = !agIsToken0;
-    while (remaining > 0) {
-      uint256 chunk = remaining > MAX_ENGINE_SWAP_CHUNK ? MAX_ENGINE_SWAP_CHUNK : remaining;
-      int256 signedAmount = -int256(int256(chunk));
-      bytes memory payload = AegisParams.encodeSwap(
-        AegisParams.SwapParams({
-          pid: pid,
-          zeroForOne: zeroForOne,
-          amountSpecified: uint256(signedAmount),
-          amountOutMinimum: 0,
-          payer: ctx.vault
-        })
-      );
-      bytes memory response = ctx.poolManager.unlock(payload);
-      BalanceDelta delta = abi.decode(response, (BalanceDelta));
-      int128 amt0 = delta.amount0();
-      int128 amt1 = delta.amount1();
-      if (agIsToken0) {
-        agReceived += amt0 > 0 ? uint256(uint128(amt0)) : 0;
-        uint256 spent = amt1 < 0 ? uint256(uint128(-amt1)) : 0;
-        remaining = spent >= remaining ? 0 : remaining - spent;
-      } else {
-        agReceived += amt1 > 0 ? uint256(uint128(amt1)) : 0;
-        uint256 spent = amt0 < 0 ? uint256(uint128(-amt0)) : 0;
-        remaining = spent >= remaining ? 0 : remaining - spent;
-      }
-    }
-  }
+  // TODO: Remove AegisParams dependency
+  // /// @notice Swaps non-AG tokens for AG tokens in the pool
+  // /// @param slot The pool's storage slot
+  // /// @param pid The pool ID
+  // /// @param ctx The engine context
+  // /// @param amountIn Amount of non-AG tokens to swap
+  // /// @return agReceived Amount of AG tokens received from the swap
+  // function swapNonAgForAg(AegisTypes.PoolSlot storage slot, PoolId pid, EngineContext memory ctx, uint256 amountIn)
+  //   internal
+  //   returns (uint256 agReceived)
+  // {
+  //   if (amountIn == 0) return 0;
+  //   uint256 remaining = amountIn;
+  //   bool agIsToken0 = Currency.unwrap(slot.key.currency0) == ctx.asset;
+  //   bool zeroForOne = !agIsToken0;
+  //   while (remaining > 0) {
+  //     uint256 chunk = remaining > MAX_ENGINE_SWAP_CHUNK ? MAX_ENGINE_SWAP_CHUNK : remaining;
+  //     int256 signedAmount = -int256(int256(chunk));
+  //     bytes memory payload = AegisParams.encodeSwap(
+  //       AegisParams.SwapParams({
+  //         pid: pid,
+  //         zeroForOne: zeroForOne,
+  //         amountSpecified: uint256(signedAmount),
+  //         amountOutMinimum: 0,
+  //         payer: ctx.vault
+  //       })
+  //     );
+  //     bytes memory response = ctx.poolManager.unlock(payload);
+  //     BalanceDelta delta = abi.decode(response, (BalanceDelta));
+  //     int128 amt0 = delta.amount0();
+  //     int128 amt1 = delta.amount1();
+  //     if (agIsToken0) {
+  //       agReceived += amt0 > 0 ? uint256(uint128(amt0)) : 0;
+  //       uint256 spent = amt1 < 0 ? uint256(uint128(-amt1)) : 0;
+  //       remaining = spent >= remaining ? 0 : remaining - spent;
+  //     } else {
+  //       agReceived += amt1 > 0 ? uint256(uint128(amt1)) : 0;
+  //       uint256 spent = amt0 < 0 ? uint256(uint128(-amt0)) : 0;
+  //       remaining = spent >= remaining ? 0 : remaining - spent;
+  //     }
+  //   }
+  // }
 
   /// @notice Calculates the AG-denominated value of the vault's position in an engine pool
   /// @param slot The pool's storage slot
@@ -405,11 +409,18 @@ library AegisDFFEngineLib {
   }
 
   /// @dev Validates that token amounts spent do not exceed budgets
-  function _validateSpend(DepositLocals memory vars, uint256 spent0, uint256 spent1) private pure {
+  function _validateSpend(DepositLocals memory vars, uint256 spent0, uint256 spent1) private view {
+    uint256 tolerance0 = _tokenUnit(vars.token0);
+    uint256 tolerance1 = _tokenUnit(vars.token1);
+
     if (vars.agIsToken0) {
-      if (spent0 > vars.agLimit || spent1 > vars.otherLimit) revert IAegisErrors.EngineLiquidityUnavailable();
+      if (spent0 > vars.agLimit + tolerance0 || spent1 > vars.otherLimit + tolerance1) {
+        revert IAegisErrors.EngineLiquidityUnavailable();
+      }
     } else {
-      if (spent1 > vars.agLimit || spent0 > vars.otherLimit) revert IAegisErrors.EngineLiquidityUnavailable();
+      if (spent1 > vars.agLimit + tolerance1 || spent0 > vars.otherLimit + tolerance0) {
+        revert IAegisErrors.EngineLiquidityUnavailable();
+      }
     }
   }
 
@@ -433,6 +444,23 @@ library AegisDFFEngineLib {
     if (token == address(0)) revert IAegisErrors.UnsupportedCurrency();
     IERC20(token).safeTransfer(address(poolManager), amount);
     poolManager.settleFor(engineAddr);
+  }
+
+  function _tokenUnit(address token) private view returns (uint256) {
+    if (token == address(0)) {
+      return 1e18;
+    }
+
+    try IERC20Metadata(token).decimals() returns (uint8 decimals) {
+      unchecked {
+        if (decimals >= 77) {
+          return type(uint256).max;
+        }
+        return 10 ** uint256(decimals);
+      }
+    } catch {
+      return 1e18;
+    }
   }
 
   /// @dev Caps a uint256 value to uint128 max

@@ -18,7 +18,6 @@ library AegisDFFStorage {
   uint8 internal constant POOL_CAP = 5;
 
   struct Layout {
-    IPoolManager poolManager;
     PoolId[POOL_CAP] poolIds;
     uint8 poolCount;
     mapping(PoolId => AegisTypes.PoolSlot) pools;
