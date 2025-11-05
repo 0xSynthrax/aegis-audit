@@ -11,6 +11,11 @@ import { StateLibrary } from "@uniswap/v4-core/src/libraries/StateLibrary.sol";
 import { TickMath } from "@uniswap/v4-core/src/libraries/TickMath.sol";
 
 import { LiquidityAmounts } from "aegis-dfm/libraries/LiquidityAmounts.sol";
+import { TruncGeoOracleMulti } from "aegis-dfm/TruncGeoOracleMulti.sol";
+import { ISpot } from "aegis-dfm/interfaces/ISpot.sol";
+
+import { IAegisHook } from "@solo-labs/aegis-engine/contracts/interfaces/IAegisHook.sol";
+import { IOracleManager } from "@solo-labs/aegis-engine/contracts/interfaces/IOracleManager.sol";
 
 import { IAegisErrors } from "../interfaces/IAegisErrors.sol";
 import { AegisTypes } from "./AegisTypes.sol";
@@ -24,6 +29,8 @@ import { console2 } from "forge-std/console2.sol";
 /// @dev Handles closing positions in source pool and redeploying to destination pool
 library AegisDFFMigrationLib {
   using CurrencyLibrary for Currency;
+
+  error HighVolatility(int24 twapTick, int24 spotTick, uint256 maxTicks);
 
   /// @notice Migrates liquidity from a DFM pool to an Engine pool
   /// @dev Closes DFM positions, deposits to engine, creates tail with remainder
@@ -59,6 +66,10 @@ library AegisDFFMigrationLib {
       Currency.unwrap(fromKey.currency0) != Currency.unwrap(toKey.currency0)
         || Currency.unwrap(fromKey.currency1) != Currency.unwrap(toKey.currency1)
     ) revert IAegisErrors.PoolTokenMismatch();
+
+    // Enforce TWAP guard on both source (DFM) and destination (Engine) pools before migration
+    _enforceTwapGuardForPool(stor, dfmPid, fromSlot);
+    _enforceTwapGuardForPool(stor, enginePid, toSlot);
 
     (uint256 delta0, uint256 delta1, bool agIsToken0) = _closeDfmPosition(manager, fromSlot, dfmPid, agToken);
     console2.log("[Migration] Closed DFM positions, delta0:", delta0);
@@ -315,5 +326,37 @@ library AegisDFFMigrationLib {
 
     delete stor.poolIndex[pid];
     delete stor.pools[pid];
+  }
+
+  /// @dev Enforces TWAP guard for a specific pool during migration
+  function _enforceTwapGuardForPool(AegisDFFStorage.Layout storage stor, PoolId pid, AegisTypes.PoolSlot storage slot)
+    private
+    view
+  {
+    if (stor.twapPeriod == 0 || stor.twapMaxTicks == 0) return;
+
+    int24 twapTick;
+
+    if (slot.variant == AegisTypes.HookVariant.DFM) {
+      // DFM pools use TruncGeoOracleMulti
+      TruncGeoOracleMulti oracle = ISpot(address(slot.key.hooks)).truncGeoOracle();
+      if (address(oracle) == address(0)) revert IAegisErrors.OracleMissing();
+      (twapTick,) = oracle.consult(slot.key, stor.twapPeriod);
+    } else if (slot.variant == AegisTypes.HookVariant.Engine) {
+      // Engine pools use OracleManager
+      IOracleManager oracleManager = IAegisHook(address(slot.key.hooks)).ORACLE_MANAGER();
+      if (address(oracleManager) == address(0)) revert IAegisErrors.OracleMissing();
+      (twapTick,) = oracleManager.consult(slot.key, uint32(stor.twapPeriod));
+    } else {
+      revert IAegisErrors.InvalidHookVariant();
+    }
+
+    (, int24 spotTick,,) = StateLibrary.getSlot0(stor.poolManager, pid);
+    int256 diff = int256(spotTick) - int256(twapTick);
+    if (diff < 0) diff = -diff;
+    uint256 deviation = uint256(diff);
+    if (deviation > stor.twapMaxTicks) {
+      revert HighVolatility(twapTick, spotTick, stor.twapMaxTicks);
+    }
   }
 }

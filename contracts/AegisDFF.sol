@@ -206,6 +206,40 @@ contract AegisDFF is ERC4626, Ownable2Step, IUnlockCallback, IAegisErrors, IERC7
     return (cfg.allowed, cfg.variant, cfg.engine);
   }
 
+  /// @notice Returns complete pool information including variant and engine
+  /// @param pid The pool ID to query
+  function getPoolInfo(PoolId pid)
+    external
+    view
+    returns (
+      AegisTypes.HookVariant variant,
+      PoolKey memory key,
+      address engine,
+      int24 alignedTick,
+      AegisTypes.PositionInfo memory posBase,
+      AegisTypes.PositionInfo memory posLimit
+    )
+  {
+    AegisDFFStorage.Layout storage stor = _layout();
+    AegisTypes.PoolSlot storage slot = stor.pools[pid];
+    if (!slot.used) revert UnknownPool();
+
+    return (slot.variant, slot.key, slot.engine, slot.alignedTick, slot.posBase, slot.posLimit);
+  }
+
+  /// @notice Check if a pool is actively managed by the vault
+  /// @param pid The pool ID to check
+  /// @return True if pool is active
+  function isPoolActive(PoolId pid) external view returns (bool) {
+    return _layout().pools[pid].used;
+  }
+
+  /// @notice Returns the number of active pools
+  /// @return Number of pools currently managed
+  function activePoolCount() external view returns (uint8) {
+    return _layout().poolCount;
+  }
+
   // ---------- Admin ----------
 
   /// @notice Configures the TWAP-based price validation guard parameters for rebalancing (owner only)
@@ -317,9 +351,8 @@ contract AegisDFF is ERC4626, Ownable2Step, IUnlockCallback, IAegisErrors, IERC7
 
   /// @notice Removes a pool from vault management, withdrawing all liquidity (owner only)
   /// @param pid The pool ID to remove
-  /// @param force If true, allows removal even if positions cannot be fully closed
-  function removePool(PoolId pid, bool force) external onlyOwner {
-    uint8 idx = _removePool(_layout(), pid, force, address(this));
+  function removePool(PoolId pid) external onlyOwner {
+    uint8 idx = _removePool(_layout(), pid, address(this));
     emit PoolRemoved(pid, idx);
   }
 
@@ -723,7 +756,7 @@ contract AegisDFF is ERC4626, Ownable2Step, IUnlockCallback, IAegisErrors, IERC7
     ctx.vault = address(this);
   }
 
-  function _removePool(AegisDFFStorage.Layout storage stor, PoolId pid, bool force, address vault)
+  function _removePool(AegisDFFStorage.Layout storage stor, PoolId pid, address vault)
     private
     returns (uint8 idx)
   {
@@ -731,8 +764,6 @@ contract AegisDFF is ERC4626, Ownable2Step, IUnlockCallback, IAegisErrors, IERC7
     AegisTypes.PoolSlot storage slot = stor.pools[pid];
     if (!slot.used) revert UnknownPool();
 
-    // When force == false we only allow removal if every position is already settled.
-    if (!force) {
       // Reject if either the base or limit range still holds liquidity.
       if (slot.posBase.liquidity != 0 || slot.posLimit.liquidity != 0) revert ActivePositions();
       // Engine variants also need to verify that the vault no longer owns engine shares.
@@ -740,7 +771,6 @@ contract AegisDFF is ERC4626, Ownable2Step, IUnlockCallback, IAegisErrors, IERC7
         (uint256 shareBalance,) = AegisDFFEngineLib.shareInfo(slot, pid, vault);
         if (shareBalance != 0) revert ActivePositions();
       }
-    }
 
     // Remove the pool ID from the packed array using swap-and-pop.
     idx = stor.poolIndex[pid];

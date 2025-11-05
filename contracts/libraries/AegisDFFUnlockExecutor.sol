@@ -48,7 +48,7 @@ library AegisDFFUnlockExecutor {
 
     AegisTypes.PoolSlot storage slot = stor.pools[pid];
     if (!slot.used) revert IAegisErrors.UnknownPool();
-    if (action == AegisParams.Action.Rebalance) {
+    if (action == AegisParams.Action.Rebalance || action == AegisParams.Action.MintRanges) {
       _enforceTwapGuard(stor, pid, slot);
     }
 
@@ -84,7 +84,7 @@ library AegisDFFUnlockExecutor {
       if (address(oracleManager) == address(0)) revert IAegisErrors.OracleMissing();
       (twapTick,) = oracleManager.consult(slot.key, uint32(stor.twapPeriod));
     } else {
-      return; // Unknown variant, skip guard
+      revert IAegisErrors.InvalidHookVariant();
     }
 
     (, int24 spotTick,,) = StateLibrary.getSlot0(stor.poolManager, pid);
