@@ -28,8 +28,7 @@ interface IAegisDFF {
 
   /// @notice Emitted when the vault seeds a pool by minting a new position.
   event PoolSeeded(
-    PoolId indexed poolId, uint256 agSpent, uint128 liquidity, int24 tickLower, int24 tickUpper, bytes32 salt
-  );
+    PoolId indexed poolId, uint256 agSpent, uint128 liquidity, int24 tickLower, int24 tickUpper, uint256 tokenId);
 
   /// @notice Emitted when the vault seeds a pool using an existing NFT position.
   event PoolSeededFromNft(
@@ -82,8 +81,6 @@ interface IAegisDFF {
   event PoolMigrated(
     PoolId indexed v1PoolId,
     PoolId indexed v2PoolId,
-    uint256 assetRecovered,
-    uint256 otherRecovered,
     uint128 baseLiquidity,
     uint128 limitLiquidity
   );

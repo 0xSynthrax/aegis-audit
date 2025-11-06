@@ -96,6 +96,19 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
     _mint(msg.sender, 1_000_000_000 * 10 ** decimals());
   }
 
+  // ---------- Modifiers ----------
+
+  modifier rebalanceCheck(PoolId pid) {
+    if (block.timestamp < REBALANCE_START) revert RebalanceNotStarted();
+    
+    AegisDFFStorage.Layout storage stor = _layout();
+    AegisTypes.PoolSlot storage slot = stor.pools[pid];
+    if (!slot.used) revert UnknownPool();
+    
+    AegisDFFTwapGuard.enforceRebalanceTwapGuard(POOL_MANAGER, stor, pid, slot);
+    _;
+  }
+
   // ---------- Getters ----------
 
   /// @inheritdoc IAegisDFF
@@ -355,16 +368,14 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
       tickLower,
       tickUpper,
       uint256(liquidity),
-      agIsToken0 ? uint128(agAmount) : 0, // FIXME: instead of having to do this cast, maybe have the seedPool function accept a uint256
-      agIsToken0 ? 0 : uint128(agAmount),
-      address(this) // FIXME: you should never have to pass address(this) to library function as address(this) can be access within the library
+      agIsToken0 ? agAmount : 0,
+      agIsToken0 ? 0 : agAmount
     );
 
     // Store tokenId in limit position
     slot.posLimit.tokenId = tokenId;
 
-    // FIXME: why are you casting tokenId to bytes32
-    emit PoolSeeded(pid, agAmount, liquidity, tickLower, tickUpper, bytes32(tokenId));
+    emit PoolSeeded(pid, agAmount, liquidity, tickLower, tickUpper, tokenId);
   }
 
   /// @inheritdoc IAegisDFF
@@ -372,8 +383,6 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
     AegisDFFStorage.Layout storage stor = _layout();
     AegisTypes.PoolSlot storage slot = stor.pools[pid];
     if (!slot.used) revert UnknownPool();
-
-    // FIXME: don't we just need to ensure that there is no existing limit position as we don't want to overwrite it at the end of this function?
     // Check pool has no existing positions
     if (slot.posBase.tokenId != 0 || slot.posLimit.tokenId != 0) revert ActivePositions();
 
@@ -403,17 +412,9 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
     external
     override
     onlyOwner
+    rebalanceCheck(pid)
     returns (uint128 baseLiquidity, uint128 limitLiquidity)
   {
-    // FIXME: this check is repeated quite a few times, please follow DRY(Don't Repeat Yourself) coding practices) and add a common internal validation function
-    if (block.timestamp < REBALANCE_START) revert RebalanceNotStarted();
-
-    // FIXME: why are you not doing a enforceRebalanceTwapGuard like in rebalanceArbitraryRange
-
-    AegisDFFStorage.Layout storage stor = _layout();
-    AegisTypes.PoolSlot storage slot = stor.pools[pid];
-    if (!slot.used) revert UnknownPool(); // FIXME: this check is repeated quite a few times please be DRY
-
     // Rebalance via library (0, 0 for both means full range base with auto-tail limit)
     (baseLiquidity, limitLiquidity) = AegisDFFPositionLib.rebalanceVault(
       POOL_MANAGER,
@@ -436,17 +437,9 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
     external
     override
     onlyOwner
+    rebalanceCheck(pid)
     returns (uint128 baseLiquidity, uint128 limitLiquidity)
   {
-    if (block.timestamp < REBALANCE_START) revert RebalanceNotStarted();
-
-    AegisDFFStorage.Layout storage stor = _layout();
-    AegisTypes.PoolSlot storage slot = stor.pools[pid];
-    if (!slot.used) revert UnknownPool();
-
-    // Enforce TWAP guard before rebalancing
-    AegisDFFTwapGuard.enforceRebalanceTwapGuard(POOL_MANAGER, stor, pid, slot);
-
     // Rebalance via library with custom range (0, 0 for limit = auto-calculate tail)
     (baseLiquidity, limitLiquidity) = AegisDFFPositionLib.rebalanceVault(
       POOL_MANAGER, POSITION_MANAGER, PERMIT2, AEGIS_ROUTER, asset(), pid, baseLower, baseUpper, limitLower, limitUpper
@@ -487,22 +480,18 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
   // ---------- Migration ----------
 
   /// @inheritdoc IAegisDFF
-  // FIXME: why not pass in the v1PoolKey?
   function migratePoolFromV1ToV2(
     PoolId v1PoolId,
     PoolKey calldata v2PoolKey,
     uint128 minBaseLiquidity,
     uint128 minLimitLiquidity
-  ) external override onlyOwner returns (uint128 baseLiquidity, uint128 limitLiquidity) {
-    // ========== VALIDATION PHASE ==========
-
-    if (block.timestamp < REBALANCE_START) revert RebalanceNotStarted();
+  ) external override onlyOwner rebalanceCheck(v1PoolId) returns (uint128 baseLiquidity, uint128 limitLiquidity) {
+// ========== VALIDATION PHASE ==========
 
     AegisDFFStorage.Layout storage stor = _layout();
     AegisTypes.PoolSlot storage v1Slot = stor.pools[v1PoolId];
 
-    // Validate V1 pool exists and is V1 variant
-    if (!v1Slot.used) revert UnknownPool();
+    // Validate V1 pool variant
     if (v1Slot.variant != AegisTypes.HookVariant.V1) revert InvalidHookVariant();
 
     // Validate V2 pool key is for a V2 hook
@@ -527,30 +516,15 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
     bool agIsToken0 = v1Currency0 == assetCurrency;
     Currency otherCurrency = agIsToken0 ? v1Currency1 : v1Currency0;
 
-    // Enforce TWAP guard on source pool before migration
-    AegisDFFTwapGuard.enforceRebalanceTwapGuard(POOL_MANAGER, stor, v1PoolId, v1Slot);
+    // ========== POSITION TRANSFER PHASE ==========
 
-    // ========== SNAPSHOT PHASE ==========
-
-    // Snapshot current balances before liquidation
-    uint256 agBefore = assetCurrency.balanceOfSelf();
-    uint256 otherBefore = otherCurrency.balanceOfSelf();
-
-    // ========== LIQUIDATION PHASE ==========
-
-    // Pull and burn existing V1 positions to recover liquidity + fees
+    // Transfer V1 position tokenIds (will be pulled by rebalanceVault)
     uint256 baseTokenId = v1Slot.posBase.tokenId;
     uint256 limitTokenId = v1Slot.posLimit.tokenId;
 
-    if (baseTokenId != 0) {
-      AegisDFFPositionLib.pullPosition(POSITION_MANAGER, v1PoolId, baseTokenId);
-      v1Slot.posBase.tokenId = 0;
-    }
-
-    if (limitTokenId != 0) {
-      AegisDFFPositionLib.pullPosition(POSITION_MANAGER, v1PoolId, limitTokenId);
-      v1Slot.posLimit.tokenId = 0;
-    }
+    // Clear V1 slot positions before removing pool
+    v1Slot.posBase.tokenId = 0;
+    v1Slot.posLimit.tokenId = 0;
 
     // ========== REGISTRY UPDATE PHASE ==========
 
@@ -573,26 +547,19 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
       used: true,
       variant: AegisTypes.HookVariant.V2,
       key: v2PoolKey,
-      posBase: AegisTypes.PositionInfo({ tokenId: 0 }), // New positions
-      posLimit: AegisTypes.PositionInfo({ tokenId: 0 }), // created below
+      posBase: AegisTypes.PositionInfo({ tokenId: baseTokenId }), // Transferred from V1
+      posLimit: AegisTypes.PositionInfo({ tokenId: limitTokenId }), // Transferred from V1
       engine: v2Config.engine
     });
 
     AegisTypes.PoolSlot storage v2Slot = stor.pools[v2PoolId];
 
-    // ========== RECOVERY CALCULATION PHASE ==========
-
-    // Calculate recovered token amounts from V1 liquidation
-    uint256 agRecovered = assetCurrency.balanceOfSelf() - agBefore;
-    uint256 otherRecovered = otherCurrency.balanceOfSelf() - otherBefore;
-
     // ========== REDEPLOYMENT PHASE ==========
 
-    // FIXME: do we not generally want to do all of these checks at the start of the function?
     // Enforce TWAP guard on destination pool before redeployment
     AegisDFFTwapGuard.enforceRebalanceTwapGuard(POOL_MANAGER, stor, v2PoolId, v2Slot);
 
-    // Deploy recovered tokens to V2 pool (full range base + auto tail limit)
+    // Rebalance V2 pool: pulls transferred V1 positions and redeploys to V2
     (baseLiquidity, limitLiquidity) = AegisDFFPositionLib.rebalanceVault(
       POOL_MANAGER,
       POSITION_MANAGER,
@@ -618,7 +585,7 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
 
     emit PoolRemoved(v1PoolId, v1Idx);
     emit PoolAdded(v2PoolId, v2Idx, v2PoolKey);
-    emit PoolMigrated(v1PoolId, v2PoolId, agRecovered, otherRecovered, baseLiquidity, limitLiquidity);
+    emit PoolMigrated(v1PoolId, v2PoolId, baseLiquidity, limitLiquidity);
   }
 
   /// @inheritdoc IAegisDFF
@@ -626,8 +593,6 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
     AegisDFFStorage.Layout storage stor = _layout();
     AegisTypes.PoolSlot storage slot = stor.pools[pid];
     if (!slot.used) revert UnknownPool();
-
-    // FIXME: are we dismantling the position into DFF idle that can never be reinvested again?
 
     // Pull base position if exists
     if (slot.posBase.tokenId != 0) {
@@ -654,7 +619,7 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
     // Enforce TWAP guard to prevent price manipulation
     AegisDFFTwapGuard.enforceRedeemTwapGuard(POOL_MANAGER, _layout());
 
-    if (receiver == address(0)) revert InvalidReceiver(); // FIXME: if bytecode savings are needed then you can add a simple _checkNonZeroAddress function that you call whenever you need to enforce that check
+    if (receiver == address(0)) revert InvalidReceiver();
     if (shares == 0) revert ZeroShares();
     if (msg.sender != owner) {
       _spendAllowance(owner, msg.sender, shares);
