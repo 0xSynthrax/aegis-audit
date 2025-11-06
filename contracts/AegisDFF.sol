@@ -153,8 +153,8 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
       AegisTypes.HookVariant variant,
       PoolKey memory key,
       address engine,
-      AegisTypes.PositionInfo memory posBase,
-      AegisTypes.PositionInfo memory posLimit
+      uint256 posBase,
+      uint256 posLimit
     )
   {
     AegisDFFStorage.Layout storage stor = _layout();
@@ -293,8 +293,8 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
       used: true,
       variant: config.variant,
       key: key,
-      posBase: AegisTypes.PositionInfo({ tokenId: 0 }), // FIXME: a PositionInfo struct seems unnecessary here, if you want more type safety then you should create a NftId user defined type
-      posLimit: AegisTypes.PositionInfo({ tokenId: 0 })
+      posBase: 0,
+      posLimit: 0
     });
 
     emit PoolAdded(pid, idx, key);
@@ -325,7 +325,7 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
     external
     view
     override
-    returns (AegisTypes.PositionInfo memory base, AegisTypes.PositionInfo memory limit)
+    returns (uint256 base, uint256 limit)
   {
     AegisDFFStorage.Layout storage stor = _layout();
     AegisTypes.PoolSlot storage slot = stor.pools[pid];
@@ -342,7 +342,7 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
     if (!slot.used) revert UnknownPool();
 
     // Check pool is registered and has no existing positions
-    if (slot.posBase.tokenId != 0 || slot.posLimit.tokenId != 0) revert ActivePositions();
+    if (slot.posBase != 0 || slot.posLimit != 0) revert ActivePositions();
 
     // Get current pool state
     (uint160 sqrtPriceX96, int24 tick,,) = StateLibrary.getSlot0(POOL_MANAGER, pid);
@@ -389,7 +389,7 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
     );
 
     // Store tokenId in limit position
-    slot.posLimit.tokenId = tokenId;
+    slot.posLimit = tokenId;
 
     emit PoolSeeded(pid, agAmount, liquidity, tickLower, tickUpper, tokenId);
   }
@@ -400,7 +400,7 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
     AegisTypes.PoolSlot storage slot = stor.pools[pid];
     if (!slot.used) revert UnknownPool();
     // Check pool has no existing positions
-    if (slot.posBase.tokenId != 0 || slot.posLimit.tokenId != 0) revert ActivePositions();
+    if (slot.posBase != 0 || slot.posLimit != 0) revert ActivePositions();
 
     // Get current pool state
     (uint160 sqrtPriceX96,,,) = StateLibrary.getSlot0(POOL_MANAGER, pid);
@@ -418,7 +418,7 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
     if (liquidity == 0) revert NftLiquidityZero();
 
     // Store tokenId in limit position (seeding always goes to limit)
-    slot.posLimit.tokenId = tokenId;
+    slot.posLimit = tokenId;
 
     emit PoolSeededFromNft(pid, tokenId, 0, 0, liquidity, 0, 0);
   }
@@ -477,13 +477,13 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
     uint256 balance1Before = currency1.balanceOfSelf();
 
     // Collect from base position if exists
-    if (slot.posBase.tokenId != 0) {
-      AegisDFFPositionLib.collectFees(POSITION_MANAGER, slot.key, slot.posBase.tokenId);
+    if (slot.posBase != 0) {
+      AegisDFFPositionLib.collectFees(POSITION_MANAGER, slot.key, slot.posBase);
     }
 
     // Collect from limit position if exists
-    if (slot.posLimit.tokenId != 0) {
-      AegisDFFPositionLib.collectFees(POSITION_MANAGER, slot.key, slot.posLimit.tokenId);
+    if (slot.posLimit != 0) {
+      AegisDFFPositionLib.collectFees(POSITION_MANAGER, slot.key, slot.posLimit);
     }
 
     // FIXME: do we need to keep track of the fees somewhere? or do we just have them permanently in idle for users to claim? i.e. no reinvesting?
@@ -528,20 +528,15 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
       revert InvalidMigration();
     }
 
-    // FIXME: do we care about distinguishing between AG and other in this way or will currency0 and currency1 suffice?
-    // Determine which currency is the asset and which is the other
-    bool agIsToken0 = v1Currency0 == assetCurrency;
-    Currency otherCurrency = agIsToken0 ? v1Currency1 : v1Currency0;
-
     // ========== POSITION TRANSFER PHASE ==========
 
     // Transfer V1 position tokenIds (will be pulled by rebalanceVault)
-    uint256 baseTokenId = v1Slot.posBase.tokenId;
-    uint256 limitTokenId = v1Slot.posLimit.tokenId;
+    uint256 baseTokenId = v1Slot.posBase;
+    uint256 limitTokenId = v1Slot.posLimit;
 
     // Clear V1 slot positions before removing pool
-    v1Slot.posBase.tokenId = 0;
-    v1Slot.posLimit.tokenId = 0;
+    v1Slot.posBase = 0;
+    v1Slot.posLimit = 0;
 
     // ========== REGISTRY UPDATE PHASE ==========
 
@@ -562,8 +557,8 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
       used: true,
       variant: AegisTypes.HookVariant.V2,
       key: v2PoolKey,
-      posBase: AegisTypes.PositionInfo({ tokenId: baseTokenId }), // Transferred from V1
-      posLimit: AegisTypes.PositionInfo({ tokenId: limitTokenId }) // Transferred from V1
+      posBase: baseTokenId, // Transferred from V1
+      posLimit: limitTokenId // Transferred from V1
     });
 
     AegisTypes.PoolSlot storage v2Slot = stor.pools[v2PoolId];
@@ -609,15 +604,15 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
     if (!slot.used) revert UnknownPool();
 
     // Pull base position if exists
-    if (slot.posBase.tokenId != 0) {
-      AegisDFFPositionLib.pullPosition(POSITION_MANAGER, pid, slot.posBase.tokenId);
-      slot.posBase.tokenId = 0;
+    if (slot.posBase != 0) {
+      AegisDFFPositionLib.pullPosition(POSITION_MANAGER, pid, slot.posBase);
+      slot.posBase = 0;
     }
 
     // Pull limit position if exists
-    if (slot.posLimit.tokenId != 0) {
-      AegisDFFPositionLib.pullPosition(POSITION_MANAGER, pid, slot.posLimit.tokenId);
-      slot.posLimit.tokenId = 0;
+    if (slot.posLimit != 0) {
+      AegisDFFPositionLib.pullPosition(POSITION_MANAGER, pid, slot.posLimit);
+      slot.posLimit = 0;
     }
   }
 
@@ -887,7 +882,7 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
     if (!slot.used) revert UnknownPool();
 
     // Reject if either the base or limit position still exists
-    if (slot.posBase.tokenId != 0 || slot.posLimit.tokenId != 0) revert ActivePositions();
+    if (slot.posBase != 0 || slot.posLimit != 0) revert ActivePositions();
 
     // V2 variants also need to verify that the vault no longer owns engine shares.
     if (slot.variant == AegisTypes.HookVariant.V2) {

@@ -266,11 +266,11 @@ library AegisDFFRedeemLib {
 
   function _withdrawFromPool(RedeemContext memory ctx, AegisTypes.PoolSlot storage slot, PoolId pid) private {
     // Withdraw NFT-based liquidity proportionally
-    if (slot.posBase.tokenId != 0) {
-      _withdrawNftPosition(ctx, slot, slot.posBase.tokenId);
+    if (slot.posBase != 0) {
+      _withdrawNftPosition(ctx, slot, slot.posBase);
     }
-    if (slot.posLimit.tokenId != 0) {
-      _withdrawNftPosition(ctx, slot, slot.posLimit.tokenId);
+    if (slot.posLimit != 0) {
+      _withdrawNftPosition(ctx, slot, slot.posLimit);
     }
 
     // Withdraw engine shares if applicable

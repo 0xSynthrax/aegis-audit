@@ -135,9 +135,9 @@ library AegisDFFPositionLib {
 
     // Store tokenId
     if (isBase) {
-      slot.posBase.tokenId = tokenId;
+      slot.posBase = tokenId;
     } else {
-      slot.posLimit.tokenId = tokenId;
+      slot.posLimit = tokenId;
     }
 
     return (tokenId, liquidity);
@@ -475,7 +475,7 @@ library AegisDFFPositionLib {
     bool isFullRange = (baseLower == fullRangeLower && baseUpper == fullRangeUpper);
 
     // Mint base position if full range or no existing base
-    if (isFullRange || slot.posBase.tokenId == 0) {
+    if (isFullRange || slot.posBase == 0) {
       uint128 baseLiq = getLiquidityForAmounts(
         ctx.sqrtPriceX96,
         baseLower,
@@ -609,13 +609,13 @@ library AegisDFFPositionLib {
     uint256 otherBefore = IERC20(otherToken).balanceOf(address(this));
 
     // Pull existing positions first (collects both principal + fees)
-    if (slot.posBase.tokenId != 0) {
-      _pullPosition(positionManager, slot, slot.posBase.tokenId);
-      slot.posBase.tokenId = 0;
+    if (slot.posBase != 0) {
+      _pullPosition(positionManager, slot, slot.posBase);
+      slot.posBase = 0;
     }
-    if (slot.posLimit.tokenId != 0) {
-      _pullPosition(positionManager, slot, slot.posLimit.tokenId);
-      slot.posLimit.tokenId = 0;
+    if (slot.posLimit != 0) {
+      _pullPosition(positionManager, slot, slot.posLimit);
+      slot.posLimit = 0;
     }
 
     // Calculate budgets after pulling positions (includes principal + fees for redeployment)

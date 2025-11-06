@@ -10,16 +10,12 @@ library AegisTypes {
     V2
   }
 
-  struct PositionInfo {
-    uint256 tokenId;
-  }
-
   struct PoolSlot {
     bool used;
     HookVariant variant;
     PoolKey key; // FIXME: you don't have to store the PoolKey when you can pass it as a calldata parameter to all the stateful functions that require a PoolKey
-    PositionInfo posBase;
-    PositionInfo posLimit;
+    uint256 posBase;
+    uint256 posLimit;
   }
 
   struct TokenAmount {

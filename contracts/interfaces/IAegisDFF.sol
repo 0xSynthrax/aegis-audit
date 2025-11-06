@@ -147,8 +147,8 @@ interface IAegisDFF {
   /// @return variant Hook variant used by the pool.
   /// @return key Underlying `PoolKey` for the pool.
   /// @return engine Associated engine address for engine pools.
-  /// @return posBase Stored base position info.
-  /// @return posLimit Stored limit position info.
+  /// @return posBase Stored base position token ID.
+  /// @return posLimit Stored limit position token ID.
   function getPoolInfo(PoolId pid)
     external
     view
@@ -156,18 +156,18 @@ interface IAegisDFF {
       AegisTypes.HookVariant variant,
       PoolKey memory key,
       address engine,
-      AegisTypes.PositionInfo memory posBase,
-      AegisTypes.PositionInfo memory posLimit
+      uint256 posBase,
+      uint256 posLimit
     );
 
   /// @notice Returns the base and limit position information for a specific pool.
   /// @param pid Pool identifier to inspect.
-  /// @return base Stored base position information.
-  /// @return limit Stored limit position information.
+  /// @return base Stored base position token ID.
+  /// @return limit Stored limit position token ID.
   function getPoolPositions(PoolId pid)
     external
     view
-    returns (AegisTypes.PositionInfo memory base, AegisTypes.PositionInfo memory limit);
+    returns (uint256 base, uint256 limit);
 
   /// @notice Checks if a pool is actively managed by the vault.
   /// @param pid Pool identifier to check.

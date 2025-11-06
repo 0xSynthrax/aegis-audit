@@ -132,18 +132,18 @@ library AegisDFFAssetLib {
   }
 
   function _positionAgValue(
-    AegisTypes.PositionInfo memory pos,
+    uint256 tokenId,
     uint160 sqrtPriceX96,
     uint256 priceX192,
     bool agIsToken0,
     IPositionManager positionManager
   ) private view returns (uint256) {
-    if (pos.tokenId == 0) return 0;
+    if (tokenId == 0) return 0;
 
-    uint128 liquidity = positionManager.getPositionLiquidity(pos.tokenId);
+    uint128 liquidity = positionManager.getPositionLiquidity(tokenId);
     if (liquidity == 0) return 0;
 
-    (, PositionInfo posInfo) = positionManager.getPoolAndPositionInfo(pos.tokenId);
+    (, PositionInfo posInfo) = positionManager.getPoolAndPositionInfo(tokenId);
     int24 tickLower = posInfo.tickLower();
     int24 tickUpper = posInfo.tickUpper();
 
