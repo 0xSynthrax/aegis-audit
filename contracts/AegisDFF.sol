@@ -709,7 +709,7 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
   }
 
   /// @inheritdoc IAegisDFF
-  function redeemToOther(uint256 shares, address receiver, address owner, address targetToken)
+  function redeemToOther(uint256 shares, address receiver, address owner, address targetCurrency)
     external
     override
     nonReentrant
@@ -727,16 +727,16 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
     uint256 supply = totalSupply();
     uint256 netBps = MAX_BPS - OTHER_FEE_BPS;
     AegisDFFRedeemLib.RedeemContext memory ctx = _buildRedeemContextV2(receiver, owner, shares, supply, netBps);
-    outputAmount = AegisDFFRedeemLib.redeemToOther(ctx, targetToken);
+    outputAmount = AegisDFFRedeemLib.redeemToOther(ctx, Currency.wrap(targetCurrency));
     _burn(ctx.owner, ctx.shares);
 
     if (outputAmount > 0) {
-      IERC20(targetToken).safeTransfer(ctx.receiver, outputAmount);
+      IERC20(targetCurrency).safeTransfer(ctx.receiver, outputAmount);
     }
   }
 
   /// @inheritdoc IAegisDFF
-  function redeemToOther(uint256 shares, address receiver, address owner, address targetToken, uint256 minAmountOut)
+  function redeemToOther(uint256 shares, address receiver, address owner, address targetCurrency, uint256 minAmountOut)
     external
     override
     nonReentrant
@@ -752,7 +752,7 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
     uint256 supply = totalSupply();
     uint256 netBps = MAX_BPS - OTHER_FEE_BPS;
     AegisDFFRedeemLib.RedeemContext memory ctx = _buildRedeemContextV2(receiver, owner, shares, supply, netBps);
-    outputAmount = AegisDFFRedeemLib.redeemToOther(ctx, targetToken);
+    outputAmount = AegisDFFRedeemLib.redeemToOther(ctx, Currency.wrap(targetCurrency));
 
     // Verify slippage protection
     if (outputAmount < minAmountOut) {
@@ -762,7 +762,7 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
     _burn(ctx.owner, ctx.shares);
 
     if (outputAmount > 0) {
-      IERC20(targetToken).safeTransfer(ctx.receiver, outputAmount);
+      IERC20(targetCurrency).safeTransfer(ctx.receiver, outputAmount);
     }
   }
 
@@ -863,7 +863,7 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
     view
     returns (AegisDFFRedeemLib.RedeemContext memory ctx)
   {
-    ctx.agToken = asset();
+    ctx.agToken = Currency.wrap(asset());
     ctx.supply = supply;
     ctx.receiver = receiver;
     ctx.owner = owner;

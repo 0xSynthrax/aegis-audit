@@ -40,7 +40,7 @@ library AegisDFFRedeemLib {
   uint256 private constant WAD = 1e18;
 
   struct RedeemContext {
-    address agToken;
+    Currency agToken;
     uint256 supply;
     address receiver;
     address owner;
@@ -54,7 +54,7 @@ library AegisDFFRedeemLib {
   }
 
   struct RedemptionTotals {
-    address[] tokens;
+    Currency[] tokens;
     uint256[] totals;
     PoolKey[] routes;
     bool[] zeroForOneToAg;
@@ -81,10 +81,10 @@ library AegisDFFRedeemLib {
       uint256 payout = redTotals.totals[i];
       if (payout == 0) continue;
 
-      address token = redTotals.tokens[i];
-      Currency.wrap(token).transfer(ctx.receiver, payout);
+      Currency currency = redTotals.tokens[i];
+      currency.transfer(ctx.receiver, payout);
 
-      tokens[count] = token;
+      tokens[count] = Currency.unwrap(currency);
       amounts[count] = payout;
       unchecked {
         ++count;
@@ -105,11 +105,10 @@ library AegisDFFRedeemLib {
 
   /// @notice Redeems shares, converts to a specified non-AG token, and applies a 5% fee
   /// @param ctx Redemption context
-  /// @param targetToken Token the redeemer wishes to receive (must be paired with AG)
+  /// @param targetCurrency Token the redeemer wishes to receive (must be paired with AG)
   /// @return outputAmount Amount of target token transferred to the caller (after 5% fee)
-  // FIXME: let's use Currency user defined type for targetToken(or targetCurrency) if we can
-  function redeemToOther(RedeemContext memory ctx, address targetToken) external returns (uint256 outputAmount) {
-    if (targetToken == address(0)) revert IAegisErrors.InvalidToken();
+  function redeemToOther(RedeemContext memory ctx, Currency targetCurrency) external returns (uint256 outputAmount) {
+    if (Currency.unwrap(targetCurrency) == address(0)) revert IAegisErrors.InvalidToken();
 
     _validateBasic(ctx);
     RedemptionTotals memory redTotals = _prepareRedemptionTotals(ctx);
@@ -120,7 +119,7 @@ library AegisDFFRedeemLib {
     uint256 directShare = 0;
 
     for (uint256 i = 0; i < redTotals.tokenCount; ++i) {
-      if (redTotals.tokens[i] == targetToken) {
+      if (Currency.unwrap(redTotals.tokens[i]) == Currency.unwrap(targetCurrency)) {
         directShare = redTotals.totals[i];
         redTotals.totals[i] = 0;
         swapKey = redTotals.routes[i];
@@ -135,12 +134,12 @@ library AegisDFFRedeemLib {
     uint256 grossOut = directShare;
     if (agAmount > 0) {
       if (!found) {
-        (swapKey, zeroForOne) = _findRouteForToken(ctx.agToken, targetToken);
+        (swapKey, zeroForOne) = _findRouteForToken(ctx.agToken, targetCurrency);
       }
 
-      uint256 targetBalanceBefore = Currency.wrap(targetToken).balanceOfSelf();
+      uint256 targetBalanceBefore = targetCurrency.balanceOfSelf();
       _swapExactIn(ctx, swapKey, zeroForOne, agAmount, 0);
-      grossOut += Currency.wrap(targetToken).balanceOfSelf() - targetBalanceBefore;
+      grossOut += targetCurrency.balanceOfSelf() - targetBalanceBefore;
     }
 
     if (grossOut == 0) return 0;
@@ -166,7 +165,7 @@ library AegisDFFRedeemLib {
 
     uint256 maxTokens = uint256(poolCount) * 2 + 1;
 
-    totals.tokens = new address[](maxTokens);
+    totals.tokens = new Currency[](maxTokens);
     totals.totals = new uint256[](maxTokens);
     totals.routes = new PoolKey[](maxTokens);
     totals.zeroForOneToAg = new bool[](maxTokens);
@@ -176,7 +175,7 @@ library AegisDFFRedeemLib {
     totals.agIndex = 0;
     totals.tokenCount = 1;
     uint256[] memory balanceBefore = new uint256[](maxTokens);
-    balanceBefore[0] = Currency.wrap(ctx.agToken).balanceOfSelf();
+    balanceBefore[0] = ctx.agToken.balanceOfSelf();
 
     // Track pool currencies and initial idle balances
     for (uint8 i = 0; i < poolCount; ++i) {
@@ -184,9 +183,9 @@ library AegisDFFRedeemLib {
       AegisTypes.PoolSlot storage slot = stor.pools[pid];
       if (!slot.used) continue;
 
-      address token0 = Currency.unwrap(slot.key.currency0);
-      address token1 = Currency.unwrap(slot.key.currency1);
-      bool agIsToken0 = token0 == ctx.agToken;
+      Currency token0 = slot.key.currency0;
+      Currency token1 = slot.key.currency1;
+      bool agIsToken0 = Currency.unwrap(token0) == Currency.unwrap(ctx.agToken);
 
       totals.tokenCount = _trackToken(
         totals,
@@ -219,8 +218,8 @@ library AegisDFFRedeemLib {
 
     // Compute minted tokens by comparing balances and add idle share
     for (uint256 i = 0; i < totals.tokenCount; ++i) {
-      address token = totals.tokens[i];
-      uint256 newBalance = Currency.wrap(token).balanceOfSelf();
+      Currency currency = totals.tokens[i];
+      uint256 newBalance = currency.balanceOfSelf();
       uint256 minted = newBalance > balanceBefore[i] ? newBalance - balanceBefore[i] : 0;
       uint256 idleShare = Math.mulDiv(balanceBefore[i], ctx.shares, ctx.supply);
       if (idleShare > 0) {
@@ -229,7 +228,8 @@ library AegisDFFRedeemLib {
       totals.totals[i] = minted + idleShare;
     }
 
-    _shrink(totals.tokens, totals.totals, totals.tokenCount);
+    _shrinkCurrency(totals.tokens, totals.tokenCount);
+    _shrink(totals.totals, totals.tokenCount);
     _shrinkKey(totals.routes, totals.tokenCount);
     _shrinkBool(totals.zeroForOneToAg, totals.tokenCount);
   }
@@ -237,22 +237,22 @@ library AegisDFFRedeemLib {
   function _trackToken(
     RedemptionTotals memory totals,
     uint256[] memory balanceBefore,
-    address token,
-    address agToken,
+    Currency currency,
+    Currency agToken,
     PoolKey memory route,
     bool zeroForOneToAg,
     uint256 tokenCount
   ) private view returns (uint256) {
-    if (token == address(0)) return tokenCount;
+    if (Currency.unwrap(currency) == address(0)) return tokenCount;
 
     for (uint256 i = 0; i < tokenCount; ++i) {
-      if (totals.tokens[i] == token) return tokenCount;
+      if (Currency.unwrap(totals.tokens[i]) == Currency.unwrap(currency)) return tokenCount;
     }
 
-    totals.tokens[tokenCount] = token;
-    balanceBefore[tokenCount] = Currency.wrap(token).balanceOfSelf();
+    totals.tokens[tokenCount] = currency;
+    balanceBefore[tokenCount] = currency.balanceOfSelf();
 
-    if (token == agToken) {
+    if (Currency.unwrap(currency) == Currency.unwrap(agToken)) {
       totals.agIndex = tokenCount;
       totals.routes[tokenCount] = route;
       totals.zeroForOneToAg[tokenCount] = false;
@@ -348,15 +348,15 @@ library AegisDFFRedeemLib {
         (route, redTotals.zeroForOneToAg[i]) = _findRouteForToken(redTotals.tokens[i], ctx.agToken);
       }
 
-      uint256 agBalanceBefore = Currency.wrap(ctx.agToken).balanceOfSelf();
+      uint256 agBalanceBefore = ctx.agToken.balanceOfSelf();
       _swapExactIn(ctx, route, redTotals.zeroForOneToAg[i], amount, 0);
-      uint256 received = Currency.wrap(ctx.agToken).balanceOfSelf() - agBalanceBefore;
+      uint256 received = ctx.agToken.balanceOfSelf() - agBalanceBefore;
 
       agAmount += received;
     }
   }
 
-  function _findRouteForToken(address token, address agToken)
+  function _findRouteForToken(Currency currency, Currency agToken)
     private
     view
     returns (PoolKey memory poolKey, bool zeroForOneToAg)
@@ -368,16 +368,22 @@ library AegisDFFRedeemLib {
       AegisTypes.PoolSlot storage slot = stor.pools[stor.poolIds[i]];
       if (!slot.used) continue;
 
-      address token0 = Currency.unwrap(slot.key.currency0);
-      address token1 = Currency.unwrap(slot.key.currency1);
-      if ((token0 == token && token1 == agToken) || (token1 == token && token0 == agToken)) {
+      Currency token0 = slot.key.currency0;
+      Currency token1 = slot.key.currency1;
+      address addr0 = Currency.unwrap(token0);
+      address addr1 = Currency.unwrap(token1);
+      address addrCurrency = Currency.unwrap(currency);
+      address addrAg = Currency.unwrap(agToken);
+      
+      if ((addr0 == addrCurrency && addr1 == addrAg) || 
+          (addr1 == addrCurrency && addr0 == addrAg)) {
         poolKey = slot.key;
-        zeroForOneToAg = token0 == token && token1 == agToken ? true : false;
+        zeroForOneToAg = (addr0 == addrCurrency && addr1 == addrAg);
         return (poolKey, zeroForOneToAg);
       }
     }
 
-    revert IAegisErrors.RedemptionRouteMissing(token);
+    revert IAegisErrors.RedemptionRouteMissing(Currency.unwrap(currency));
   }
 
   function _swapExactIn(
@@ -428,6 +434,18 @@ library AegisDFFRedeemLib {
     assembly ("memory-safe") {
       mstore(tokens, length)
       mstore(amounts, length)
+    }
+  }
+
+  function _shrink(uint256[] memory amounts, uint256 length) private pure {
+    assembly ("memory-safe") {
+      mstore(amounts, length)
+    }
+  }
+
+  function _shrinkCurrency(Currency[] memory currencies, uint256 length) private pure {
+    assembly ("memory-safe") {
+      mstore(currencies, length)
     }
   }
 

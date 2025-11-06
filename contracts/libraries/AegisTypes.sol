@@ -13,14 +13,9 @@ library AegisTypes {
   struct PoolSlot {
     bool used;
     HookVariant variant;
-    PoolKey key; // FIXME: you don't have to store the PoolKey when you can pass it as a calldata parameter to all the stateful functions that require a PoolKey
+    PoolKey key;
     uint256 posBase;
     uint256 posLimit;
-  }
-
-  struct TokenAmount {
-    address token; // FIXME: If you can use the Currency user defined type here please do
-    uint256 amount;
   }
 }
 

@@ -350,9 +350,9 @@ interface IAegisDFF {
   /// @param shares Vault shares to burn.
   /// @param receiver Address receiving the target token.
   /// @param owner Address whose shares are burned.
-  /// @param targetToken Token to receive instead of AG.
-  /// @return outputAmount Amount of `targetToken` transferred to `receiver` after fees.
-  function redeemToOther(uint256 shares, address receiver, address owner, address targetToken)
+  /// @param targetCurrency Token to receive instead of AG.
+  /// @return outputAmount Amount of `targetCurrency` transferred to `receiver` after fees.
+  function redeemToOther(uint256 shares, address receiver, address owner, address targetCurrency)
     external
     returns (uint256 outputAmount);
 
@@ -361,10 +361,10 @@ interface IAegisDFF {
   /// @param shares Vault shares to burn.
   /// @param receiver Address receiving the target token.
   /// @param owner Address whose shares are burned.
-  /// @param targetToken Token to receive instead of AG.
-  /// @param minAmountOut Minimum amount of targetToken expected.
-  /// @return outputAmount Amount of `targetToken` transferred to `receiver` after fees.
-  function redeemToOther(uint256 shares, address receiver, address owner, address targetToken, uint256 minAmountOut)
+  /// @param targetCurrency Token to receive instead of AG.
+  /// @param minAmountOut Minimum amount of targetCurrency expected.
+  /// @return outputAmount Amount of `targetCurrency` transferred to `receiver` after fees.
+  function redeemToOther(uint256 shares, address receiver, address owner, address targetCurrency, uint256 minAmountOut)
     external
     returns (uint256 outputAmount);
 
