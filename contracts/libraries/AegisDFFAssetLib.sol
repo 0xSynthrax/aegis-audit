@@ -38,11 +38,11 @@ library AegisDFFAssetLib {
     address vault;
   }
 
-  function computeTotalAssets(
-    address agToken,
-    IPoolManager poolManager,
-    IPositionManager positionManager
-  ) external view returns (uint256) {
+  function computeTotalAssets(address agToken, IPoolManager poolManager, IPositionManager positionManager)
+    external
+    view
+    returns (uint256)
+  {
     AegisDFFStorage.Layout storage stor = AegisDFFStorage.layout();
     uint8 n = stor.poolCount;
 
@@ -60,11 +60,7 @@ library AegisDFFAssetLib {
       agTotal: 0
     });
 
-    EngineContext memory engineCtx = EngineContext({
-      poolManager: poolManager,
-      asset: agToken,
-      vault: address(this)
-    });
+    EngineContext memory engineCtx = EngineContext({ poolManager: poolManager, asset: agToken, vault: address(this) });
 
     for (uint8 i = 0; i < n; ++i) {
       _processPoolAssets(stor, poolManager, positionManager, i, ctx, engineCtx);
@@ -210,7 +206,8 @@ library AegisDFFAssetLib {
     (uint256 shareBalance, uint256 totalShares) = engineShareInfo(slot, pid, ctx.vault);
     if (shareBalance == 0 || totalShares == 0) return 0;
 
-    uint256 value = _engineLiquidityValue(slot, pid, ctx, sqrtPriceX96, priceX192, agIsToken0, shareBalance, totalShares);
+    uint256 value =
+      _engineLiquidityValue(slot, pid, ctx, sqrtPriceX96, priceX192, agIsToken0, shareBalance, totalShares);
     value += _engineIdleValue(slot, priceX192, agIsToken0, shareBalance, totalShares);
     return value;
   }
@@ -273,5 +270,4 @@ library AegisDFFAssetLib {
       StateLibrary.getPositionInfo(ctx.poolManager, pid, engineAddr, TickMath.MIN_TICK, TickMath.MAX_TICK, bytes32(0));
   }
 }
-
 

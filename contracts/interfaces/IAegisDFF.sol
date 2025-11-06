@@ -28,12 +28,7 @@ interface IAegisDFF {
 
   /// @notice Emitted when the vault seeds a pool by minting a new position.
   event PoolSeeded(
-    PoolId indexed poolId,
-    uint256 agSpent,
-    uint128 liquidity,
-    int24 tickLower,
-    int24 tickUpper,
-    bytes32 salt
+    PoolId indexed poolId, uint256 agSpent, uint128 liquidity, int24 tickLower, int24 tickUpper, bytes32 salt
   );
 
   /// @notice Emitted when the vault seeds a pool using an existing NFT position.
@@ -74,11 +69,7 @@ interface IAegisDFF {
 
   /// @notice Emitted when shares are redeemed entirely into AG.
   event RedeemedAegis(
-    PoolId indexed poolId,
-    address indexed owner,
-    address indexed receiver,
-    uint256 sharesBurned,
-    uint256 amountAg
+    PoolId indexed poolId, address indexed owner, address indexed receiver, uint256 sharesBurned, uint256 amountAg
   );
 
   /// @notice Emitted when idle AG is redeemed proportionally for a user.

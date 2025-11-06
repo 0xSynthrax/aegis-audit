@@ -28,6 +28,7 @@ import { IAegisErrors } from "../interfaces/IAegisErrors.sol";
 import { AegisTypes } from "./AegisTypes.sol";
 import { AegisDFFStorage } from "./AegisDFFStorage.sol";
 import { AegisDFFPositionLib } from "./AegisDFFPositionLib.sol";
+
 /// @notice Redemption library for withdrawing liquidity and performing proportional redemptions
 library AegisDFFRedeemLib {
   using SafeERC20 for IERC20;
@@ -262,11 +263,7 @@ library AegisDFFRedeemLib {
     return tokenCount + 1;
   }
 
-  function _withdrawFromPool(
-    RedeemContext memory ctx,
-    AegisTypes.PoolSlot storage slot,
-    PoolId pid
-  ) private {
+  function _withdrawFromPool(RedeemContext memory ctx, AegisTypes.PoolSlot storage slot, PoolId pid) private {
     // Withdraw NFT-based liquidity proportionally
     if (slot.posBase.tokenId != 0) {
       _withdrawNftPosition(ctx, slot, slot.posBase.tokenId);
@@ -311,14 +308,7 @@ library AegisDFFRedeemLib {
       actions[2] = bytes1(uint8(AegisRouterActions.CLOSE_AE));
 
       bytes[] memory params = new bytes[](3);
-      params[0] = abi.encode(
-        pid,
-        deltaLiquidity,
-        address(this),
-        uint256(0),
-        uint128(0),
-        uint128(0)
-      );
+      params[0] = abi.encode(pid, deltaLiquidity, address(this), uint256(0), uint128(0), uint128(0));
       params[1] = abi.encode(slot.key.currency0);
       params[2] = abi.encode(slot.key.currency1);
 
@@ -328,11 +318,7 @@ library AegisDFFRedeemLib {
     }
   }
 
-  function _withdrawNftPosition(
-    RedeemContext memory ctx,
-    AegisTypes.PoolSlot storage slot,
-    uint256 tokenId
-  ) private {
+  function _withdrawNftPosition(RedeemContext memory ctx, AegisTypes.PoolSlot storage slot, uint256 tokenId) private {
     uint128 liquidity = ctx.positionManager.getPositionLiquidity(tokenId);
     if (liquidity == 0) return;
 
@@ -341,15 +327,7 @@ library AegisDFFRedeemLib {
     uint128 liquidityToWithdraw = SafeCast.toUint128(proRata);
     if (liquidityToWithdraw == 0) return;
 
-    AegisDFFPositionLib.decreasePosition(
-      ctx.positionManager,
-      slot.key,
-      tokenId,
-      liquidityToWithdraw,
-      0,
-      0,
-      false
-    );
+    AegisDFFPositionLib.decreasePosition(ctx.positionManager, slot.key, tokenId, liquidityToWithdraw, 0, 0, false);
   }
 
   function _convertAllToAg(RedeemContext memory ctx, RedemptionTotals memory redTotals)
@@ -366,8 +344,7 @@ library AegisDFFRedeemLib {
 
       PoolKey memory route = redTotals.routes[i];
       if (route.currency0 == Currency.wrap(address(0)) && route.currency1 == Currency.wrap(address(0))) {
-        (route, redTotals.zeroForOneToAg[i]) =
-          _findRouteForToken(redTotals.tokens[i], ctx.agToken);
+        (route, redTotals.zeroForOneToAg[i]) = _findRouteForToken(redTotals.tokens[i], ctx.agToken);
       }
 
       uint256 agBalanceBefore = IERC20(ctx.agToken).balanceOf(address(this));

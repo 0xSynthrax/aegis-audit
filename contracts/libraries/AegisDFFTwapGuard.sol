@@ -81,11 +81,7 @@ library AegisDFFTwapGuard {
   }
 
   /// @dev Retrieves a single TWAP tick from the appropriate oracle for the pool
-  function _getSingleTwap(AegisTypes.PoolSlot storage slot, uint32 twapPeriod)
-    private
-    view
-    returns (int24 twapTick)
-  {
+  function _getSingleTwap(AegisTypes.PoolSlot storage slot, uint32 twapPeriod) private view returns (int24 twapTick) {
     if (slot.variant == AegisTypes.HookVariant.DFM) {
       // DFM pools use TruncGeoOracleMulti
       TruncGeoOracleMulti oracle = ISpot(address(slot.key.hooks)).truncGeoOracle();
