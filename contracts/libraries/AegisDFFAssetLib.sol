@@ -33,7 +33,6 @@ library AegisDFFAssetLib {
   struct V2Context {
     IPoolManager poolManager;
     address asset;
-    address vault;
     address engine;
   }
 
@@ -59,7 +58,7 @@ library AegisDFFAssetLib {
       agTotal: 0
     });
 
-    V2Context memory v2Ctx = V2Context({ poolManager: poolManager, asset: agToken, vault: address(this), engine: engineAddr });
+    V2Context memory v2Ctx = V2Context({ poolManager: poolManager, asset: agToken, engine: engineAddr });
 
     for (uint8 i = 0; i < n; ++i) {
       _processPoolAssets(stor, poolManager, positionManager, i, ctx, v2Ctx);
@@ -181,7 +180,7 @@ library AegisDFFAssetLib {
   // V2 helpers (migrated from AegisDFFEngineLib)
   // -------------------------------------------------------------------------
 
-  function v2ShareInfo(AegisTypes.PoolSlot storage slot, PoolId pid, address owner, address engineAddr)
+  function v2ShareInfo(AegisTypes.PoolSlot storage slot, PoolId pid, address engineAddr)
     internal
     view
     returns (uint256 shareBalance, uint256 totalShares)
@@ -189,7 +188,7 @@ library AegisDFFAssetLib {
     if (engineAddr == address(0)) revert IAegisErrors.EngineNotConfigured();
     IAegisEngine engine = IAegisEngine(engineAddr);
     uint256 shareId = uint256(PoolId.unwrap(pid));
-    shareBalance = engine.balanceOf(owner, shareId);
+    shareBalance = engine.balanceOf(address(this), shareId);
     totalShares = AegisStateLibrary.getTotalSupply(engine, shareId);
   }
 
@@ -201,7 +200,7 @@ library AegisDFFAssetLib {
     uint256 priceX192,
     bool agIsToken0
   ) private view returns (uint256) {
-    (uint256 shareBalance, uint256 totalShares) = v2ShareInfo(slot, pid, ctx.vault, ctx.engine);
+    (uint256 shareBalance, uint256 totalShares) = v2ShareInfo(slot, pid, ctx.engine);
     if (shareBalance == 0 || totalShares == 0) return 0;
 
     uint256 value = _v2LiquidityValue(slot, pid, ctx, sqrtPriceX96, priceX192, agIsToken0, shareBalance, totalShares);

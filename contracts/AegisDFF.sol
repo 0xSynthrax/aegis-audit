@@ -891,8 +891,7 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
 
     // V2 variants also need to verify that the vault no longer owns engine shares.
     if (slot.variant == AegisTypes.HookVariant.V2) {
-      // FIXME: you're passing "address(this)" for vault, which is unnecessary, you can simply use address(this) directly in the v2ShareInfo function
-      (uint256 shareBalance,) = AegisDFFAssetLib.v2ShareInfo(slot, pid, address(this), address(AEGIS_ENGINE));
+      (uint256 shareBalance,) = AegisDFFAssetLib.v2ShareInfo(slot, pid, address(AEGIS_ENGINE));
       if (shareBalance != 0) revert ActivePositions();
     }
 
