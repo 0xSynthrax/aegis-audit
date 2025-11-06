@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.25;
 
-import { IPoolManager } from "@uniswap/v4-core/src/interfaces/IPoolManager.sol";
 import { PoolId } from "@uniswap/v4-core/src/types/PoolId.sol";
 
 import { AegisTypes } from "./AegisTypes.sol";

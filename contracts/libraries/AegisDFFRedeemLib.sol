@@ -82,7 +82,7 @@ library AegisDFFRedeemLib {
       if (payout == 0) continue;
 
       address token = redTotals.tokens[i];
-      IERC20(token).safeTransfer(ctx.receiver, payout);
+      Currency.wrap(token).transfer(ctx.receiver, payout);
 
       tokens[count] = token;
       amounts[count] = payout;
@@ -107,6 +107,7 @@ library AegisDFFRedeemLib {
   /// @param ctx Redemption context
   /// @param targetToken Token the redeemer wishes to receive (must be paired with AG)
   /// @return outputAmount Amount of target token transferred to the caller (after 5% fee)
+  // FIXME: let's use Currency user defined type for targetToken(or targetCurrency) if we can
   function redeemToOther(RedeemContext memory ctx, address targetToken) external returns (uint256 outputAmount) {
     if (targetToken == address(0)) revert IAegisErrors.InvalidToken();
 
@@ -137,9 +138,9 @@ library AegisDFFRedeemLib {
         (swapKey, zeroForOne) = _findRouteForToken(ctx.agToken, targetToken);
       }
 
-      uint256 targetBalanceBefore = IERC20(targetToken).balanceOf(address(this));
+      uint256 targetBalanceBefore = Currency.wrap(targetToken).balanceOfSelf();
       _swapExactIn(ctx, swapKey, zeroForOne, agAmount, 0);
-      grossOut += IERC20(targetToken).balanceOf(address(this)) - targetBalanceBefore;
+      grossOut += Currency.wrap(targetToken).balanceOfSelf() - targetBalanceBefore;
     }
 
     if (grossOut == 0) return 0;
@@ -175,7 +176,7 @@ library AegisDFFRedeemLib {
     totals.agIndex = 0;
     totals.tokenCount = 1;
     uint256[] memory balanceBefore = new uint256[](maxTokens);
-    balanceBefore[0] = IERC20(ctx.agToken).balanceOf(address(this));
+    balanceBefore[0] = Currency.wrap(ctx.agToken).balanceOfSelf();
 
     // Track pool currencies and initial idle balances
     for (uint8 i = 0; i < poolCount; ++i) {
@@ -219,7 +220,7 @@ library AegisDFFRedeemLib {
     // Compute minted tokens by comparing balances and add idle share
     for (uint256 i = 0; i < totals.tokenCount; ++i) {
       address token = totals.tokens[i];
-      uint256 newBalance = IERC20(token).balanceOf(address(this));
+      uint256 newBalance = Currency.wrap(token).balanceOfSelf();
       uint256 minted = newBalance > balanceBefore[i] ? newBalance - balanceBefore[i] : 0;
       uint256 idleShare = Math.mulDiv(balanceBefore[i], ctx.shares, ctx.supply);
       if (idleShare > 0) {
@@ -249,7 +250,7 @@ library AegisDFFRedeemLib {
     }
 
     totals.tokens[tokenCount] = token;
-    balanceBefore[tokenCount] = IERC20(token).balanceOf(address(this));
+    balanceBefore[tokenCount] = Currency.wrap(token).balanceOfSelf();
 
     if (token == agToken) {
       totals.agIndex = tokenCount;
@@ -273,7 +274,7 @@ library AegisDFFRedeemLib {
     }
 
     // Withdraw engine shares if applicable
-    if (slot.variant == AegisTypes.HookVariant.Engine) {
+    if (slot.variant == AegisTypes.HookVariant.V2) {
       if (slot.engine == address(0)) revert IAegisErrors.EngineMissing();
 
       IAegisEngine engine = IAegisEngine(slot.engine);
@@ -347,9 +348,9 @@ library AegisDFFRedeemLib {
         (route, redTotals.zeroForOneToAg[i]) = _findRouteForToken(redTotals.tokens[i], ctx.agToken);
       }
 
-      uint256 agBalanceBefore = IERC20(ctx.agToken).balanceOf(address(this));
+      uint256 agBalanceBefore = Currency.wrap(ctx.agToken).balanceOfSelf();
       _swapExactIn(ctx, route, redTotals.zeroForOneToAg[i], amount, 0);
-      uint256 received = IERC20(ctx.agToken).balanceOf(address(this)) - agBalanceBefore;
+      uint256 received = Currency.wrap(ctx.agToken).balanceOfSelf() - agBalanceBefore;
 
       agAmount += received;
     }
@@ -394,8 +395,6 @@ library AegisDFFRedeemLib {
     address inputToken = Currency.unwrap(inputCurrency);
     address outputToken = Currency.unwrap(outputCurrency);
 
-    _ensurePermit2Approval(ctx, inputToken, amountIn);
-
     bytes memory actions = new bytes(3);
     bytes[] memory params = new bytes[](3);
 
@@ -420,16 +419,9 @@ library AegisDFFRedeemLib {
     bytes[] memory inputs = new bytes[](1);
     inputs[0] = abi.encode(actions, params);
 
-    uint256 balanceBefore = IERC20(outputToken).balanceOf(address(this));
+    uint256 balanceBefore = Currency.wrap(outputToken).balanceOfSelf();
     ctx.universalRouter.execute(commands, inputs);
-    amountOut = IERC20(outputToken).balanceOf(address(this)) - balanceBefore;
-  }
-
-  function _ensurePermit2Approval(RedeemContext memory ctx, address token, uint256 amount) private {
-    if (IERC20(token).allowance(address(this), address(ctx.permit2)) < amount) {
-      IERC20(token).forceApprove(address(ctx.permit2), type(uint256).max);
-    }
-    ctx.permit2.approve(token, address(ctx.universalRouter), type(uint160).max, type(uint48).max);
+    amountOut = Currency.wrap(outputToken).balanceOfSelf() - balanceBefore;
   }
 
   function _shrink(address[] memory tokens, uint256[] memory amounts, uint256 length) private pure {

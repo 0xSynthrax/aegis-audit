@@ -39,6 +39,8 @@ import { AegisDFFAssetLib } from "./libraries/AegisDFFAssetLib.sol";
 import { AegisDFFTwapGuard } from "./libraries/AegisDFFTwapGuard.sol";
 import { IUniversalRouter } from "./interfaces/external/IUniversalRouter.sol";
 
+import { MAX_POOLS, MAX_BPS, POSITIONS_FEE_BPS, OTHER_FEE_BPS } from "./libraries/Constants.sol";
+
 /// @title AegisDFF
 /// @notice Vault that manages Uniswap v4 positions via PositionManager NFTs
 contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IAegisErrors, IAegisDFF {
@@ -47,17 +49,12 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
   using SafeERC20 for IERC20;
   using PositionInfoLibrary for PositionInfo;
 
-  uint8 public constant MAX_POOLS = 5;
-  uint256 public constant MAX_BPS = 10_000;
-  uint256 public constant POSITIONS_FEE_BPS = 250;
-  uint256 public constant OTHER_FEE_BPS = 500;
-
-  IAllowanceTransfer public immutable PERMIT2;
-  IPoolManager public immutable POOL_MANAGER;
-  IPositionManager public immutable POSITION_MANAGER;
-  IAegisRouterV1 public immutable AEGIS_ROUTER;
-  IUniversalRouter public immutable UNIVERSAL_ROUTER;
-  uint256 public immutable REBALANCE_START;
+  IAllowanceTransfer public immutable override PERMIT2;
+  IPoolManager public immutable override POOL_MANAGER;
+  IPositionManager public immutable override POSITION_MANAGER;
+  IAegisRouterV1 public immutable override AEGIS_ROUTER;
+  IUniversalRouter public immutable override UNIVERSAL_ROUTER;
+  uint256 public immutable override REBALANCE_START;
 
   error HighVolatility(int24 twapTick, int24 spotTick, uint256 threshold);
   error UnexpectedNftSender(address sender);
@@ -72,7 +69,7 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
     uint256 rebalanceStart_,
     IPoolManager poolManager_,
     IPositionManager positionManager_,
-    IAegisRouterV1 aegisRouter_,
+    IAegisRouterV1 aegisRouter_, // FIXME: will the AegisRouterV1 be ready and deployed prior to DFF or will it have to be initialized later?
     IUniversalRouter universalRouter_
   )
     ERC20(string.concat("Aegis DFF-", chain_), string.concat("AGFF-", chain_))
@@ -94,9 +91,6 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
     stor.redeemTwapPeriod = 60; // 1 minute TWAP
     stor.redeemAuxTwapPeriod = 300; // 5 minute auxiliary TWAP
     stor.redeemTwapMaxTicks = 100; // Default threshold
-
-    IERC20(address(asset_)).approve(address(permit2_), type(uint256).max);
-    permit2_.approve(address(asset_), address(this), type(uint160).max, type(uint48).max);
 
     // Mint initial 1 billion shares to deployer
     _mint(msg.sender, 1_000_000_000 * 10 ** decimals());
@@ -168,18 +162,24 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
   // ---------- Admin ----------
 
   /// @inheritdoc IAegisDFF
-  function approvePermit2Token(address token, uint160 amount, uint48 expiration) external override onlyOwner {
+  function approveToken(address token) external onlyOwner {
+    // ERC20 approval to Permit2
     IERC20(token).approve(address(PERMIT2), type(uint256).max);
-    PERMIT2.approve(token, address(this), amount, expiration);
+
+    // Permit2 approvals to all trusted contracts
+    PERMIT2.approve(token, address(POSITION_MANAGER), type(uint160).max, type(uint48).max);
+    PERMIT2.approve(token, address(AEGIS_ROUTER), type(uint160).max, type(uint48).max);
+    PERMIT2.approve(token, address(UNIVERSAL_ROUTER), type(uint160).max, type(uint48).max);
   }
 
   /// @inheritdoc IAegisDFF
-  function setSpotHook(address hook, bool allowed) external override onlyOwner {
+  function setV1Hook(address hook, bool allowed) external override onlyOwner {
     if (hook == address(0)) revert InvalidHook();
     AegisDFFStorage.Layout storage stor = _layout();
     if (allowed) {
+      // FIXME: is the "allowed" field redundant as if it exists in the config then is it not allowed?
       stor.hookConfigs[hook] =
-        AegisDFFStorage.HookConfig({ allowed: true, variant: AegisTypes.HookVariant.DFM, engine: address(0) });
+        AegisDFFStorage.HookConfig({ allowed: true, variant: AegisTypes.HookVariant.V1, engine: address(0) });
     } else {
       delete stor.hookConfigs[hook];
     }
@@ -187,6 +187,7 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
 
   /// @inheritdoc IAegisDFF
   function setRebalanceTwapGuard(uint32 newTwapPeriod, uint256 newMaxTicks) external override onlyOwner {
+    // FIXME: please don't inline magic numbers, instead declare them as constants
     if (newTwapPeriod > 1200) revert InvalidTwapPeriod();
     if (newMaxTicks > 200) revert InvalidTickDeviation();
     AegisDFFStorage.Layout storage stor = _layout();
@@ -195,7 +196,7 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
   }
 
   /// @inheritdoc IAegisDFF
-  function setEngineHook(address hook, bool allowed) external override onlyOwner {
+  function setV2Hook(address hook, bool allowed) external override onlyOwner {
     if (hook == address(0)) revert InvalidHook();
     AegisDFFStorage.Layout storage stor = _layout();
     if (!allowed) {
@@ -203,12 +204,15 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
       return;
     }
 
+    // FIXME: since we only initialize a single AegisRouterV1 contract which points to only a single AegisEngine
+    // we'll want to use that AegisEngine and so there's no need to have "engine" as part of HookConfig
     address engineAddr = address(IAegisHook(hook).AEGIS_ENGINE());
     if (engineAddr == address(0)) revert EngineMissing();
 
     stor.hookConfigs[hook] =
-      AegisDFFStorage.HookConfig({ allowed: true, variant: AegisTypes.HookVariant.Engine, engine: engineAddr });
+      AegisDFFStorage.HookConfig({ allowed: true, variant: AegisTypes.HookVariant.V2, engine: engineAddr });
 
+    // FIXME: this can be done in the same one time function that initializes the AegisRouter and AegisEngine contracts
     // The vault must allow the router to burn its engine shares during redemptions
     IAegisEngine(engineAddr).setOperator(address(AEGIS_ROUTER), true);
   }
@@ -219,6 +223,7 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
     override
     onlyOwner
   {
+    // FIXME: no inline magic numbers please
     if (newTwapPeriod > 1200) revert InvalidTwapPeriod();
     if (newAuxTwapPeriod > 1200) revert InvalidTwapPeriod();
     if (newMaxTicks > 200) revert InvalidTickDeviation();
@@ -238,12 +243,15 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
     pid = key.toId();
     if (stor.pools[pid].used) revert PoolAlreadyExists();
 
-    address agToken = asset();
-    address c0 = Currency.unwrap(key.currency0);
-    address c1 = Currency.unwrap(key.currency1);
-    if (c0 == c1) revert IdenticalCurrencies();
+    Currency assetCurrency = Currency.wrap(asset());
+    Currency currency0 = key.currency0;
+    Currency currency1 = key.currency1;
+
+    // FIXME: IdenticalCurrencies and InvalidTickSpacing are unnecessary if you just validate that the pool is initialized in the V4 PoolManager
+    // Validate currencies using Currency comparisons
+    if (currency0 == currency1) revert IdenticalCurrencies();
     if (key.tickSpacing == 0) revert InvalidTickSpacing();
-    if (c0 != agToken && c1 != agToken) revert PoolMissingAsset();
+    if (!(currency0 == assetCurrency) && !(currency1 == assetCurrency)) revert PoolMissingAsset();
 
     AegisDFFStorage.HookConfig memory config = stor.hookConfigs[address(key.hooks)];
     if (!config.allowed) revert HookNotAllowed();
@@ -257,26 +265,17 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
       used: true,
       variant: config.variant,
       key: key,
-      posBase: AegisTypes.PositionInfo({ tokenId: 0 }),
+      posBase: AegisTypes.PositionInfo({ tokenId: 0 }), // FIXME: a PositionInfo struct seems unnecessary here, if you want more type safety then you should create a NftId user defined type
       posLimit: AegisTypes.PositionInfo({ tokenId: 0 }),
-      engine: config.engine
+      engine: config.engine // FIXME: no need to store the engine, since there's(or will be) only 1 AegisEngine, and a V2 hook pool will point to that single AegisEngine
     });
-
-    // Approve both tokens for PositionManager and AegisRouter via Permit2
-    // This is done once per pool to avoid redundant approvals during rebalancing
-    // First approve tokens to Permit2, then grant Permit2 allowances
-    IERC20(c0).approve(address(PERMIT2), type(uint256).max);
-    IERC20(c1).approve(address(PERMIT2), type(uint256).max);
-    PERMIT2.approve(c0, address(POSITION_MANAGER), type(uint160).max, type(uint48).max);
-    PERMIT2.approve(c1, address(POSITION_MANAGER), type(uint160).max, type(uint48).max);
-    PERMIT2.approve(c0, address(AEGIS_ROUTER), type(uint160).max, type(uint48).max);
-    PERMIT2.approve(c1, address(AEGIS_ROUTER), type(uint160).max, type(uint48).max);
 
     emit PoolAdded(pid, idx, key);
   }
 
   /// @inheritdoc IAegisDFF
   function removePool(PoolId pid) external override onlyOwner {
+    // FIXME: "address(this)" below is unnecessary
     uint8 idx = _removePool(_layout(), pid, address(this));
     emit PoolRemoved(pid, idx);
   }
@@ -323,9 +322,9 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
     if (sqrtPriceX96 == 0) revert PoolNotInitialized();
 
     // Determine if AG is token0
-    address agToken = asset();
-    address currency0 = Currency.unwrap(slot.key.currency0);
-    bool agIsToken0 = currency0 == agToken;
+    Currency assetCurrency = Currency.wrap(asset());
+    Currency currency0 = slot.key.currency0;
+    bool agIsToken0 = currency0 == assetCurrency;
 
     // Calculate range: from closest tick on AG side to infinity
     // Must be at least 1 full tick spacing away from current tick
@@ -334,6 +333,7 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
     int24 tickUpper;
     int24 alignedTick = (tick / tickSpacing) * tickSpacing;
 
+    // FIXME: there is a AegisDFFPositionLib alignTickToSpacing function that could be used here
     if (agIsToken0) {
       // AG is token0, position should be above current price
       // Start from 1 spacing above aligned tick
@@ -351,10 +351,6 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
       AegisDFFPositionLib.getLiquidityForSingleSide(sqrtPriceX96, tickLower, tickUpper, agAmount, agIsToken0);
     if (liquidity == 0) revert ZeroLiquidity();
 
-    // Approve Permit2 and PositionManager to spend AG tokens
-    IERC20(agToken).approve(address(PERMIT2), type(uint256).max);
-    PERMIT2.approve(agToken, address(POSITION_MANAGER), type(uint160).max, type(uint48).max);
-
     // Mint position via PositionManager
     tokenId = AegisDFFPositionLib.mintPosition(
       POSITION_MANAGER,
@@ -362,14 +358,15 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
       tickLower,
       tickUpper,
       uint256(liquidity),
-      agIsToken0 ? uint128(agAmount) : 0,
+      agIsToken0 ? uint128(agAmount) : 0, // FIXME: instead of having to do this cast, maybe have the seedPool function accept a uint256
       agIsToken0 ? 0 : uint128(agAmount),
-      address(this)
+      address(this) // FIXME: you should never have to pass address(this) to library function as address(this) can be access within the library
     );
 
     // Store tokenId in limit position
     slot.posLimit.tokenId = tokenId;
 
+    // FIXME: why are you casting tokenId to bytes32
     emit PoolSeeded(pid, agAmount, liquidity, tickLower, tickUpper, bytes32(tokenId));
   }
 
@@ -379,6 +376,7 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
     AegisTypes.PoolSlot storage slot = stor.pools[pid];
     if (!slot.used) revert UnknownPool();
 
+    // FIXME: don't we just need to ensure that there is no existing limit position as we don't want to overwrite it at the end of this function?
     // Check pool has no existing positions
     if (slot.posBase.tokenId != 0 || slot.posLimit.tokenId != 0) revert ActivePositions();
 
@@ -410,11 +408,14 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
     onlyOwner
     returns (uint128 baseLiquidity, uint128 limitLiquidity)
   {
+    // FIXME: this check is repeated quite a few times, please follow DRY(Don't Repeat Yourself) coding practices) and add a common internal validation function
     if (block.timestamp < REBALANCE_START) revert RebalanceNotStarted();
+
+    // FIXME: why are you not doing a enforceRebalanceTwapGuard like in rebalanceArbitraryRange
 
     AegisDFFStorage.Layout storage stor = _layout();
     AegisTypes.PoolSlot storage slot = stor.pools[pid];
-    if (!slot.used) revert UnknownPool();
+    if (!slot.used) revert UnknownPool(); // FIXME: this check is repeated quite a few times please be DRY
 
     // Rebalance via library (0, 0 for both means full range base with auto-tail limit)
     (baseLiquidity, limitLiquidity) = AegisDFFPositionLib.rebalanceVault(
@@ -463,11 +464,11 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
     AegisTypes.PoolSlot storage slot = stor.pools[pid];
     if (!slot.used) revert UnknownPool();
 
-    address token0 = Currency.unwrap(slot.key.currency0);
-    address token1 = Currency.unwrap(slot.key.currency1);
+    Currency currency0 = slot.key.currency0;
+    Currency currency1 = slot.key.currency1;
 
-    uint256 balance0Before = IERC20(token0).balanceOf(address(this));
-    uint256 balance1Before = IERC20(token1).balanceOf(address(this));
+    uint256 balance0Before = currency0.balanceOfSelf();
+    uint256 balance1Before = currency1.balanceOfSelf();
 
     // Collect from base position if exists
     if (slot.posBase.tokenId != 0) {
@@ -479,8 +480,9 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
       AegisDFFPositionLib.collectFees(POSITION_MANAGER, slot.key, slot.posLimit.tokenId);
     }
 
-    amountToken0 = IERC20(token0).balanceOf(address(this)) - balance0Before;
-    amountToken1 = IERC20(token1).balanceOf(address(this)) - balance1Before;
+    // FIXME: do we need to keep track of the fees somewhere? or do we just have them permanently in idle for users to claim? i.e. no reinvesting?
+    amountToken0 = currency0.balanceOfSelf() - balance0Before;
+    amountToken1 = currency1.balanceOfSelf() - balance1Before;
 
     emit FeesCollected(pid, amountToken0, amountToken1);
   }
@@ -488,114 +490,138 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
   // ---------- Migration ----------
 
   /// @inheritdoc IAegisDFF
-  function migratePoolToEngine(PoolId dfmPid, PoolKey calldata engineKey)
-    external
-    override
-    onlyOwner
-    returns (uint128 baseLiquidity, uint128 limitLiquidity)
-  {
+  // FIXME: why not pass in the v1PoolKey?
+  function migratePoolFromV1ToV2(
+    PoolId v1PoolId,
+    PoolKey calldata v2PoolKey,
+    uint128 minBaseLiquidity,
+    uint128 minLimitLiquidity
+  ) external override onlyOwner returns (uint128 baseLiquidity, uint128 limitLiquidity) {
+    // ========== VALIDATION PHASE ==========
+
     if (block.timestamp < REBALANCE_START) revert RebalanceNotStarted();
 
     AegisDFFStorage.Layout storage stor = _layout();
-    AegisTypes.PoolSlot storage dfmSlot = stor.pools[dfmPid];
+    AegisTypes.PoolSlot storage v1Slot = stor.pools[v1PoolId];
 
-    // Validate DFM pool exists and is correct variant
-    if (!dfmSlot.used) revert UnknownPool();
-    if (dfmSlot.variant != AegisTypes.HookVariant.DFM) revert InvalidHookVariant();
+    // Validate V1 pool exists and is V1 variant
+    if (!v1Slot.used) revert UnknownPool();
+    if (v1Slot.variant != AegisTypes.HookVariant.V1) revert InvalidHookVariant();
 
-    // Validate engine key is for an Engine hook
-    AegisDFFStorage.HookConfig memory engineConfig = stor.hookConfigs[address(engineKey.hooks)];
-    if (!engineConfig.allowed) revert HookNotAllowed();
-    if (engineConfig.variant != AegisTypes.HookVariant.Engine) revert InvalidHookVariant();
+    // Validate V2 pool key is for a V2 hook
+    AegisDFFStorage.HookConfig memory v2Config = stor.hookConfigs[address(v2PoolKey.hooks)];
+    if (!v2Config.allowed) revert HookNotAllowed();
+    if (v2Config.variant != AegisTypes.HookVariant.V2) revert InvalidHookVariant();
 
-    // Ensure both pools use the same token pair
-    address agToken = asset();
-    address dfmCurrency0 = Currency.unwrap(dfmSlot.key.currency0);
-    address dfmCurrency1 = Currency.unwrap(dfmSlot.key.currency1);
-    address engineCurrency0 = Currency.unwrap(engineKey.currency0);
-    address engineCurrency1 = Currency.unwrap(engineKey.currency1);
+    // Ensure both pools use the same currency pair
+    Currency assetCurrency = Currency.wrap(asset());
+    Currency v1Currency0 = v1Slot.key.currency0;
+    Currency v1Currency1 = v1Slot.key.currency1;
+    Currency v2Currency0 = v2PoolKey.currency0;
+    Currency v2Currency1 = v2PoolKey.currency1;
 
-    if (dfmCurrency0 != engineCurrency0 || dfmCurrency1 != engineCurrency1) {
+    // Validate currency pairs match
+    if (!(v1Currency0 == v2Currency0) || !(v1Currency1 == v2Currency1)) {
       revert InvalidMigration();
     }
 
-    bool agIsToken0 = dfmCurrency0 == agToken;
-    address otherToken = agIsToken0 ? dfmCurrency1 : dfmCurrency0;
+    // FIXME: do we care about distinguishing between AG and other in this way or will currency0 and currency1 suffice?
+    // Determine which currency is the asset and which is the other
+    bool agIsToken0 = v1Currency0 == assetCurrency;
+    Currency otherCurrency = agIsToken0 ? v1Currency1 : v1Currency0;
 
     // Enforce TWAP guard on source pool before migration
-    AegisDFFTwapGuard.enforceRebalanceTwapGuard(POOL_MANAGER, stor, dfmPid, dfmSlot);
+    AegisDFFTwapGuard.enforceRebalanceTwapGuard(POOL_MANAGER, stor, v1PoolId, v1Slot);
 
-    // Snapshot balances before migration (for event reporting)
-    uint256 agBefore = IERC20(agToken).balanceOf(address(this));
-    uint256 otherBefore = IERC20(otherToken).balanceOf(address(this));
+    // ========== SNAPSHOT PHASE ==========
 
-    // Transfer DFM position tokenIds to new engine slot (rebalanceVault will pull them)
-    uint256 baseTokenId = dfmSlot.posBase.tokenId;
-    uint256 limitTokenId = dfmSlot.posLimit.tokenId;
+    // Snapshot current balances before liquidation
+    uint256 agBefore = assetCurrency.balanceOfSelf();
+    uint256 otherBefore = otherCurrency.balanceOfSelf();
 
-    // Clear DFM slot positions before removing pool
-    dfmSlot.posBase.tokenId = 0;
-    dfmSlot.posLimit.tokenId = 0;
+    // ========== LIQUIDATION PHASE ==========
 
-    // Remove DFM pool from vault
-    uint8 dfmIdx = _removePool(stor, dfmPid, address(this));
+    // Pull and burn existing V1 positions to recover liquidity + fees
+    uint256 baseTokenId = v1Slot.posBase.tokenId;
+    uint256 limitTokenId = v1Slot.posLimit.tokenId;
 
-    // Add engine pool to vault with transferred position tokenIds
-    PoolId enginePid = engineKey.toId();
-    if (stor.pools[enginePid].used) revert PoolAlreadyExists();
+    if (baseTokenId != 0) {
+      AegisDFFPositionLib.pullPosition(POSITION_MANAGER, v1PoolId, baseTokenId);
+      v1Slot.posBase.tokenId = 0;
+    }
+
+    if (limitTokenId != 0) {
+      AegisDFFPositionLib.pullPosition(POSITION_MANAGER, v1PoolId, limitTokenId);
+      v1Slot.posLimit.tokenId = 0;
+    }
+
+    // ========== REGISTRY UPDATE PHASE ==========
+
+    // Remove V1 pool from vault registry
+    uint8 v1Idx = _removePool(stor, v1PoolId, address(this));
+
+    // Add V2 pool to vault registry (with empty positions initially)
+    PoolId v2PoolId = v2PoolKey.toId();
+
+    // FIXME: should this validation not occur earlier in this function
+    if (stor.pools[v2PoolId].used) revert PoolAlreadyExists();
     if (stor.poolCount >= MAX_POOLS) revert MaxPoolsExceeded();
 
-    uint8 engineIdx = stor.poolCount;
-    stor.poolIds[engineIdx] = enginePid;
-    stor.poolIndex[enginePid] = engineIdx;
-    stor.poolCount = engineIdx + 1;
+    uint8 v2Idx = stor.poolCount;
+    stor.poolIds[v2Idx] = v2PoolId;
+    stor.poolIndex[v2PoolId] = v2Idx;
+    stor.poolCount = v2Idx + 1;
 
-    stor.pools[enginePid] = AegisTypes.PoolSlot({
+    stor.pools[v2PoolId] = AegisTypes.PoolSlot({
       used: true,
-      variant: AegisTypes.HookVariant.Engine,
-      key: engineKey,
-      posBase: AegisTypes.PositionInfo({ tokenId: baseTokenId }),
-      posLimit: AegisTypes.PositionInfo({ tokenId: limitTokenId }),
-      engine: engineConfig.engine
+      variant: AegisTypes.HookVariant.V2,
+      key: v2PoolKey,
+      posBase: AegisTypes.PositionInfo({ tokenId: 0 }), // New positions
+      posLimit: AegisTypes.PositionInfo({ tokenId: 0 }), // created below
+      engine: v2Config.engine
     });
 
-    AegisTypes.PoolSlot storage engineSlot = stor.pools[enginePid];
+    AegisTypes.PoolSlot storage v2Slot = stor.pools[v2PoolId];
 
+    // ========== RECOVERY CALCULATION PHASE ==========
+
+    // Calculate recovered token amounts from V1 liquidation
+    uint256 agRecovered = assetCurrency.balanceOfSelf() - agBefore;
+    uint256 otherRecovered = otherCurrency.balanceOfSelf() - otherBefore;
+
+    // ========== REDEPLOYMENT PHASE ==========
+
+    // FIXME: do we not generally want to do all of these checks at the start of the function?
     // Enforce TWAP guard on destination pool before redeployment
-    AegisDFFTwapGuard.enforceRebalanceTwapGuard(POOL_MANAGER, stor, enginePid, engineSlot);
+    AegisDFFTwapGuard.enforceRebalanceTwapGuard(POOL_MANAGER, stor, v2PoolId, v2Slot);
 
-    // Approve both tokens to Permit2 first, then grant Permit2 allowances for PositionManager and AegisRouter
-    IERC20(engineCurrency0).approve(address(PERMIT2), type(uint256).max);
-    IERC20(engineCurrency1).approve(address(PERMIT2), type(uint256).max);
-    PERMIT2.approve(engineCurrency0, address(POSITION_MANAGER), type(uint160).max, type(uint48).max);
-    PERMIT2.approve(engineCurrency1, address(POSITION_MANAGER), type(uint160).max, type(uint48).max);
-    PERMIT2.approve(engineCurrency0, address(AEGIS_ROUTER), type(uint160).max, type(uint48).max);
-    PERMIT2.approve(engineCurrency1, address(AEGIS_ROUTER), type(uint160).max, type(uint48).max);
-
-    // Deploy to engine pool (full range + tail)
-    // rebalanceVault will pull the transferred DFM positions and redeploy to engine
+    // Deploy recovered tokens to V2 pool (full range base + auto tail limit)
     (baseLiquidity, limitLiquidity) = AegisDFFPositionLib.rebalanceVault(
       POOL_MANAGER,
       POSITION_MANAGER,
       PERMIT2,
       AEGIS_ROUTER,
-      agToken,
-      enginePid,
+      Currency.unwrap(assetCurrency),
+      v2PoolId,
       0, // baseLower (0 = full range)
       0, // baseUpper (0 = full range)
       0, // limitLower (0 = auto-calculate tail)
       0 // limitUpper (0 = auto-calculate tail)
     );
 
-    uint256 agRecovered =
-      IERC20(agToken).balanceOf(address(this)) > agBefore ? IERC20(agToken).balanceOf(address(this)) - agBefore : 0;
-    uint256 otherRecovered = IERC20(otherToken).balanceOf(address(this)) > otherBefore
-      ? IERC20(otherToken).balanceOf(address(this)) - otherBefore
-      : 0;
+    // ========== VALIDATION & EVENTS PHASE ==========
 
-    emit PoolRemoved(dfmPid, dfmIdx);
-    emit PoolAdded(enginePid, engineIdx, engineKey);
-    emit PoolMigrated(dfmPid, enginePid, agRecovered, otherRecovered, baseLiquidity, limitLiquidity);
+    // Validate minimum liquidity requirements (0 means no minimum)
+    if (baseLiquidity < minBaseLiquidity) {
+      revert InsufficientLiquidity();
+    }
+    if (limitLiquidity < minLimitLiquidity) {
+      revert InsufficientLiquidity();
+    }
+
+    emit PoolRemoved(v1PoolId, v1Idx);
+    emit PoolAdded(v2PoolId, v2Idx, v2PoolKey);
+    emit PoolMigrated(v1PoolId, v2PoolId, agRecovered, otherRecovered, baseLiquidity, limitLiquidity);
   }
 
   /// @inheritdoc IAegisDFF
@@ -603,6 +629,8 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
     AegisDFFStorage.Layout storage stor = _layout();
     AegisTypes.PoolSlot storage slot = stor.pools[pid];
     if (!slot.used) revert UnknownPool();
+
+    // FIXME: are we dismantling the position into DFF idle that can never be reinvested again?
 
     // Pull base position if exists
     if (slot.posBase.tokenId != 0) {
@@ -629,7 +657,7 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
     // Enforce TWAP guard to prevent price manipulation
     AegisDFFTwapGuard.enforceRedeemTwapGuard(POOL_MANAGER, _layout());
 
-    if (receiver == address(0)) revert InvalidReceiver();
+    if (receiver == address(0)) revert InvalidReceiver(); // FIXME: if bytecode savings are needed then you can add a simple _checkNonZeroAddress function that you call whenever you need to enforce that check
     if (shares == 0) revert ZeroShares();
     if (msg.sender != owner) {
       _spendAllowance(owner, msg.sender, shares);
@@ -885,9 +913,10 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
     // Reject if either the base or limit position still exists
     if (slot.posBase.tokenId != 0 || slot.posLimit.tokenId != 0) revert ActivePositions();
 
-    // Engine variants also need to verify that the vault no longer owns engine shares.
-    if (slot.variant == AegisTypes.HookVariant.Engine) {
-      (uint256 shareBalance,) = AegisDFFAssetLib.engineShareInfo(slot, pid, vault);
+    // V2 variants also need to verify that the vault no longer owns engine shares.
+    if (slot.variant == AegisTypes.HookVariant.V2) {
+      // FIXME: you're passing "address(this)" for vault, which is unnecessary, you can simply use address(this) directly in the v2ShareInfo function
+      (uint256 shareBalance,) = AegisDFFAssetLib.v2ShareInfo(slot, pid, vault);
       if (shareBalance != 0) revert ActivePositions();
     }
 

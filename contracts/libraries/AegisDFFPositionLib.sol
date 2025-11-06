@@ -1,12 +1,9 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.25;
 
-import { IERC20 } from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
-import { IERC721 } from "@openzeppelin/contracts/token/ERC721/IERC721.sol";
 import { Currency, CurrencyLibrary } from "@uniswap/v4-core/src/types/Currency.sol";
 import { PoolKey } from "@uniswap/v4-core/src/types/PoolKey.sol";
 import { PoolId, PoolIdLibrary } from "@uniswap/v4-core/src/types/PoolId.sol";
-import { BalanceDelta } from "@uniswap/v4-core/src/types/BalanceDelta.sol";
 import { IPoolManager } from "@uniswap/v4-core/src/interfaces/IPoolManager.sol";
 import { IPositionManager } from "@uniswap/v4-periphery/src/interfaces/IPositionManager.sol";
 import { IAllowanceTransfer } from "permit2/src/interfaces/IAllowanceTransfer.sol";
@@ -208,7 +205,7 @@ library AegisDFFPositionLib {
   function _pullPosition(IPositionManager positionManager, AegisTypes.PoolSlot storage slot, uint256 tokenId) private {
     // Get position liquidity
     uint128 liquidity = positionManager.getPositionLiquidity(tokenId);
-    if (liquidity == 0) return;
+    if (liquidity == 0) return; // FIXME: if liquidity is == 0 don't we still want to burn the NFT?
 
     // Decrease position and burn NFT
     _decreasePosition(positionManager, slot.key, tokenId, liquidity, 0, 0, true);
@@ -372,7 +369,7 @@ library AegisDFFPositionLib {
     maxTick = alignTickToSpacing(TickMath.MAX_TICK, tickSpacing, false);
   }
 
-  /// @notice Rebalances DFM positions (base + limit)
+  /// @notice Rebalances V2 positions (base + limit)
   /// @param ctx Rebalance context
   /// @param slot Pool slot storage
   /// @param baseLower Base position lower tick
@@ -381,7 +378,7 @@ library AegisDFFPositionLib {
   /// @param otherBudget Available other tokens
   /// @return baseLiquidity Liquidity minted in base position
   /// @return limitLiquidity Liquidity minted in limit position
-  function rebalanceEnginePositions(
+  function rebalanceV2Positions(
     RebalanceContext memory ctx,
     AegisTypes.PoolSlot storage slot,
     PoolId pid,
@@ -396,6 +393,9 @@ library AegisDFFPositionLib {
     if (agBudget > 0 && otherBudget > 0) {
       Currency currency0 = slot.key.currency0;
       Currency currency1 = slot.key.currency1;
+
+      // FIXME: on rebalances do we really care about which currency is the AG token
+      // or can we just deal with currency0 and currency1 and the amounts we have of those currencies?
       bool agIsToken0 = Currency.unwrap(currency0) == ctx.agToken;
 
       // Calculate full range liquidity
@@ -410,7 +410,7 @@ library AegisDFFPositionLib {
       );
 
       if (liquidityDelta > 0) {
-        (uint256 agSpent, uint256 otherSpent) = _executeEngineDeposit(
+        (uint256 agSpent, uint256 otherSpent) = _executeV2Deposit(
           ctx, pid, currency0, currency1, agIsToken0, liquidityDelta, amount0Desired, amount1Desired
         );
         baseLiquidity = liquidityDelta;
@@ -443,7 +443,7 @@ library AegisDFFPositionLib {
     return (baseLiquidity, limitLiquidity);
   }
 
-  /// @notice Rebalances DFM pool positions with base and optional limit positions
+  /// @notice Rebalances V1 pool positions with base and optional limit positions
   /// @param ctx Rebalance context
   /// @param slot Pool slot storage
   /// @param baseLower Lower tick for base position
@@ -452,7 +452,7 @@ library AegisDFFPositionLib {
   /// @param otherBudget Other token budget
   /// @return baseLiquidity Liquidity minted in base position
   /// @return limitLiquidity Liquidity minted in limit position
-  function rebalanceDFMPositions(
+  function rebalanceV1Positions(
     RebalanceContext memory ctx,
     AegisTypes.PoolSlot storage slot,
     int24 baseLower,
@@ -468,6 +468,7 @@ library AegisDFFPositionLib {
 
     // Mint base position if full range or no existing base
     if (isFullRange || slot.posBase.tokenId == 0) {
+      // FIXME: do we care about ordering AG and other in this way or is currency0 and currency1 sufficient?
       uint128 baseLiq = getLiquidityForAmounts(
         ctx.sqrtPriceX96,
         baseLower,
@@ -571,7 +572,7 @@ library AegisDFFPositionLib {
     IPositionManager positionManager,
     IAllowanceTransfer permit2,
     IAegisRouterV1 aegisRouter,
-    address agToken,
+    address agToken, // FIXME: please pass as Currency
     AegisTypes.PoolSlot storage slot,
     PoolId pid,
     int24 baseLower,
@@ -589,12 +590,13 @@ library AegisDFFPositionLib {
 
     Currency currency0 = slot.key.currency0;
     Currency currency1 = slot.key.currency1;
+    Currency agCurrency = Currency.wrap(agToken);
     bool agIsToken0 = Currency.unwrap(currency0) == agToken;
-    address otherToken = agIsToken0 ? Currency.unwrap(currency1) : Currency.unwrap(currency0);
+    Currency otherCurrency = agIsToken0 ? currency1 : currency0;
 
     // Snapshot balances so we only redeploy tokens liberated from existing positions
-    uint256 agBefore = IERC20(agToken).balanceOf(address(this));
-    uint256 otherBefore = IERC20(otherToken).balanceOf(address(this));
+    uint256 agBefore = agCurrency.balanceOfSelf();
+    uint256 otherBefore = otherCurrency.balanceOfSelf();
 
     // Pull existing positions first (collects both principal + fees)
     if (slot.posBase.tokenId != 0) {
@@ -607,8 +609,8 @@ library AegisDFFPositionLib {
     }
 
     // Calculate budgets after pulling positions (includes principal + fees for redeployment)
-    uint256 agBudget = IERC20(agToken).balanceOf(address(this)) - agBefore;
-    uint256 otherBudget = IERC20(otherToken).balanceOf(address(this)) - otherBefore;
+    uint256 agBudget = agCurrency.balanceOfSelf() - agBefore;
+    uint256 otherBudget = otherCurrency.balanceOfSelf() - otherBefore;
 
     // Build context
     RebalanceContext memory ctx = RebalanceContext({
@@ -626,7 +628,7 @@ library AegisDFFPositionLib {
     return _rebalanceVaultInternal(ctx, slot, pid, baseLower, baseUpper, limitLower, limitUpper, agBudget, otherBudget);
   }
 
-  /// @notice Internal rebalancing logic that handles both DFM and Engine pools
+  /// @notice Internal rebalancing logic that handles both V1 and V2 pools
   /// @param ctx Rebalance context with manager references
   /// @param slot Pool slot storage
   /// @param pid The pool ID
@@ -652,19 +654,19 @@ library AegisDFFPositionLib {
     (int24 fullRangeLower, int24 fullRangeUpper) = getFullRangeTicks(slot.key.tickSpacing);
     bool isFullRange = (baseLower == fullRangeLower && baseUpper == fullRangeUpper);
 
-    if (slot.variant == AegisTypes.HookVariant.Engine && !isFullRange) revert IAegisErrors.InvalidHookVariant();
+    if (slot.variant == AegisTypes.HookVariant.V2 && !isFullRange) revert IAegisErrors.InvalidHookVariant();
 
     // Note: positions already pulled by caller before calculating budgets
 
-    // Handle Engine pools
-    if (slot.variant == AegisTypes.HookVariant.Engine) {
+    // Handle V2 pools
+    if (slot.variant == AegisTypes.HookVariant.V2) {
       (baseLiquidity, limitLiquidity) =
-        rebalanceEnginePositions(ctx, slot, pid, baseLower, baseUpper, limitLower, limitUpper, agBudget, otherBudget);
+        rebalanceV2Positions(ctx, slot, pid, baseLower, baseUpper, limitLower, limitUpper, agBudget, otherBudget);
     }
-    // Handle DFM pools
+    // Handle V1 pools
     else {
       (baseLiquidity, limitLiquidity) =
-        rebalanceDFMPositions(ctx, slot, baseLower, baseUpper, limitLower, limitUpper, agBudget, otherBudget);
+        rebalanceV1Positions(ctx, slot, baseLower, baseUpper, limitLower, limitUpper, agBudget, otherBudget);
     }
 
     return (baseLiquidity, limitLiquidity);
@@ -688,6 +690,9 @@ library AegisDFFPositionLib {
     int24 limitLower;
     int24 limitUpper;
     uint128 limitLiq;
+
+    // FIXME: think this function can be significantly simplified if we only passed in currency0Budget and currency1Budget
+    // where if we got currency0Budget > 0 then we know that the position will lie above the current tick and else we'd have 1 which would life below the current tick
 
     if (agBudget > 0) {
       if (ctx.agIsToken0) {
@@ -717,7 +722,7 @@ library AegisDFFPositionLib {
     return 0;
   }
 
-  /// @notice Executes engine deposit via AegisRouterV1
+  /// @notice Executes V2 deposit via AegisRouterV1
   /// @param ctx Rebalance context
   /// @param pid Pool ID
   /// @param currency0 Currency 0
@@ -728,7 +733,7 @@ library AegisDFFPositionLib {
   /// @param amount1Desired Maximum token1 to spend
   /// @return agSpent Actual AG spent
   /// @return otherSpent Actual other token spent
-  function _executeEngineDeposit(
+  function _executeV2Deposit(
     RebalanceContext memory ctx,
     PoolId pid,
     Currency currency0,
@@ -763,14 +768,15 @@ library AegisDFFPositionLib {
     batches[0] = IAegisRouterV1.ExecutionBatch({ requiresV4Unlock: true, actions: actions, params: params });
 
     // Track balances
-    uint256 bal0Before = IERC20(Currency.unwrap(currency0)).balanceOf(address(this));
-    uint256 bal1Before = IERC20(Currency.unwrap(currency1)).balanceOf(address(this));
+    uint256 bal0Before = currency0.balanceOfSelf();
+    uint256 bal1Before = currency1.balanceOfSelf();
 
     ctx.aegisRouter.execute(batches, block.timestamp + 1);
 
-    uint256 spent0 = bal0Before - IERC20(Currency.unwrap(currency0)).balanceOf(address(this));
-    uint256 spent1 = bal1Before - IERC20(Currency.unwrap(currency1)).balanceOf(address(this));
+    uint256 spent0 = bal0Before - currency0.balanceOfSelf();
+    uint256 spent1 = bal1Before - currency1.balanceOfSelf();
 
+    // FIXME: do we really care about ordering them in this way i.e. agSpent otherSpent, or is currency0 and currency1 sufficient?
     agSpent = agIsToken0 ? spent0 : spent1;
     otherSpent = agIsToken0 ? spent1 : spent0;
   }

@@ -273,7 +273,7 @@ contract AegisDFFRebalanceFlowTest is Base_Test {
 
     uint256 engineShareId = _engineShareId();
     uint256 engineSharesBefore = engine.balanceOf(address(vault), engineShareId);
-    
+
     console.log("\n=== Engine Rebalance ===");
     console.log("Engine shares before", engineSharesBefore);
     console.log("Vault AG before engine rebalance", IERC20(agToken).balanceOf(address(vault)));
@@ -290,7 +290,7 @@ contract AegisDFFRebalanceFlowTest is Base_Test {
     console.log("Engine limit liquidity", engineLimitLiquidity);
     console.log("Vault AG after engine rebalance", IERC20(agToken).balanceOf(address(vault)));
     console.log("Vault blue after engine rebalance", IERC20(blueToken).balanceOf(address(vault)));
-    
+
     assertGt(engineBaseLiquidity, 0, "Engine deposit missing");
     assertGt(engineSharesAfter, engineSharesBefore, "Engine shares should increase");
 
@@ -298,57 +298,57 @@ contract AegisDFFRebalanceFlowTest is Base_Test {
     console.log("\n=== DFM Arbitrary Range Rebalance ===");
     (uint160 dfmSqrtPrice, int24 dfmCurrentTick,,) = StateLibrary.getSlot0(manager, dfmPid);
     console.log("Current DFM tick", int256(dfmCurrentTick));
-    
+
     // Define custom range: 10k ticks below current, with a 1k tick gap
     int24 tickSpacing = poolKey.tickSpacing;
     int24 customLower = ((dfmCurrentTick / tickSpacing) - 10000 / tickSpacing) * tickSpacing;
     int24 customUpper = ((dfmCurrentTick / tickSpacing) - 1000 / tickSpacing) * tickSpacing;
-    
+
     console.log("Custom range lower", int256(customLower));
     console.log("Custom range upper", int256(customUpper));
     console.log("Range width (ticks)", int256(customUpper - customLower));
-    
+
     uint256 vaultAgBeforeArb = IERC20(agToken).balanceOf(address(vault));
     console.log("Vault AG before arbitrary rebalance", vaultAgBeforeArb);
-    
+
     // Perform arbitrary range rebalance
     vm.prank(owner);
     (uint128 arbBaseLiquidity, uint128 arbLimitLiquidity) =
       vault.rebalanceArbitraryRange(dfmPid, customLower, customUpper, 0, 0);
-    
+
     uint256 vaultAgAfterArb = IERC20(agToken).balanceOf(address(vault));
     console.log("Vault AG after arbitrary rebalance", vaultAgAfterArb);
     console.log("Arbitrary base liquidity", arbBaseLiquidity);
     console.log("Arbitrary limit liquidity", arbLimitLiquidity);
-    
+
     // Verify positions were created
     (AegisTypes.PositionInfo memory arbBasePos, AegisTypes.PositionInfo memory arbLimitPos) = vault.getPoolPositions(dfmPid);
-    
+
     // Get base position details
     (PoolKey memory arbBaseKey, PositionInfo arbBaseInfo) = lpm.getPoolAndPositionInfo(arbBasePos.tokenId);
     uint128 arbBaseLiqOnChain = lpm.getPositionLiquidity(arbBasePos.tokenId);
-    
+
     console.log("Arbitrary base tickLower", int256(arbBaseInfo.tickLower()));
     console.log("Arbitrary base tickUpper", int256(arbBaseInfo.tickUpper()));
-    
+
     // Verify the base position matches our custom range
     assertEq(arbBaseInfo.tickLower(), customLower, "Base position lower tick mismatch");
     assertEq(arbBaseInfo.tickUpper(), customUpper, "Base position upper tick mismatch");
     assertGt(arbBaseLiquidity, 0, "Arbitrary base liquidity should be > 0");
     assertEq(arbBaseLiqOnChain, arbBaseLiquidity, "Base liquidity mismatch");
-    
+
     // Get limit position details if it exists
     if (arbLimitLiquidity > 0) {
       (PoolKey memory arbLimitKey, PositionInfo arbLimitInfo) = lpm.getPoolAndPositionInfo(arbLimitPos.tokenId);
       uint128 arbLimitLiqOnChain = lpm.getPositionLiquidity(arbLimitPos.tokenId);
-      
+
       console.log("Arbitrary limit tickLower", int256(arbLimitInfo.tickLower()));
       console.log("Arbitrary limit tickUpper", int256(arbLimitInfo.tickUpper()));
-      
+
       assertGt(arbLimitLiquidity, 0, "Arbitrary limit liquidity should be > 0");
       assertEq(arbLimitLiqOnChain, arbLimitLiquidity, "Limit liquidity mismatch");
     }
-    
+
     console.log("Arbitrary range rebalance successful!");
   }
 
@@ -360,15 +360,15 @@ contract AegisDFFRebalanceFlowTest is Base_Test {
     address altBlue = address(altBlueToken);
     altBlueToken.mint(owner, 1e26);
     altBlueToken.mint(user1, SWAP_AMOUNT * 4);
-    
+
     vm.startPrank(owner);
     IERC20(altBlue).approve(address(permit2), type(uint256).max);
     permit2.approve(altBlue, address(lpm), type(uint160).max, type(uint48).max);
     vm.stopPrank();
-    
+
     vm.prank(user1);
     IERC20(altBlue).approve(address(swapRouter), type(uint256).max);
-    
+
     // Create DFM pool with altBlue
     PoolKey memory altDfmKey = PoolKey({
       currency0: currency0,
@@ -377,13 +377,13 @@ contract AegisDFFRebalanceFlowTest is Base_Test {
       tickSpacing: 60,
       hooks: IHooks(address(spot))
     });
-    
+
     manager.initialize(altDfmKey, SQRT_PRICE_1_1);
-    
+
     vm.prank(owner);
     vault.addPool(altDfmKey);
     PoolId altDfmPid = altDfmKey.toId();
-    
+
     // Seed the alt DFM pool
     vm.prank(owner);
     vault.seedPool(altDfmPid, SEED_AMOUNT);
@@ -404,27 +404,27 @@ contract AegisDFFRebalanceFlowTest is Base_Test {
     // Rebalance alt DFM pool to create full range + limit positions
     vm.prank(owner);
     (uint128 dfmBaseLiq, uint128 dfmLimitLiq) = vault.rebalanceFullRange(altDfmPid);
-    
+
     console.log("\n=== DFM Pool Before Migration ===");
     console.log("DFM base liquidity", dfmBaseLiq);
     console.log("DFM limit liquidity", dfmLimitLiq);
-    
+
     // Get DFM positions before migration
     (AegisTypes.PositionInfo memory dfmBaseBefore, AegisTypes.PositionInfo memory dfmLimitBefore) = vault.getPoolPositions(altDfmPid);
     assertTrue(dfmBaseBefore.tokenId != 0, "DFM should have base position");
     assertTrue(dfmLimitBefore.tokenId != 0, "DFM should have limit position");
-    
+
     console.log("\n=== Engine Pool Before Migration ===");
     console.log("Engine pool not yet added to vault");
-    
+
     // Get vault balances before migration
     uint256 vaultAgBefore = IERC20(agToken).balanceOf(address(vault));
     uint256 vaultAltBlueBefore = IERC20(altBlue).balanceOf(address(vault));
-    
+
     console.log("\n=== Vault Balances Before Migration ===");
     console.log("Vault AG", vaultAgBefore);
     console.log("Vault altBlue", vaultAltBlueBefore);
-    
+
     // Create engine key with same token pair
     PoolKey memory altEngineKey = PoolKey({
       currency0: currency0,
@@ -433,62 +433,62 @@ contract AegisDFFRebalanceFlowTest is Base_Test {
       tickSpacing: 1,
       hooks: IHooks(address(engineHook))
     });
-    
+
     manager.initialize(altEngineKey, SQRT_PRICE_1_1);
-    
+
     // Perform migration
     console.log("\n=== Migrating DFM to Engine ===");
     vm.prank(owner);
     (uint128 migratedBaseLiq, uint128 migratedLimitLiq) = vault.migratePoolToEngine(altDfmPid, altEngineKey);
-    
+
     console.log("Migrated base liquidity (engine shares)", migratedBaseLiq);
     console.log("Migrated limit liquidity (tail)", migratedLimitLiq);
-    
+
     // Note: DFM pool is removed during migration, so we can't query it anymore
     console.log("\n=== DFM Pool After Migration ===");
     console.log("DFM pool has been removed from vault");
-    
+
     // Verify engine positions are created
     PoolId newEnginePid = altEngineKey.toId();
     (AegisTypes.PositionInfo memory engineBaseAfter, AegisTypes.PositionInfo memory engineLimitAfter) = vault.getPoolPositions(newEnginePid);
     uint256 engineShareId = uint256(PoolId.unwrap(newEnginePid));
     uint256 engineSharesAfter = engine.balanceOf(address(vault), engineShareId);
-    
+
     console.log("\n=== Engine Pool After Migration ===");
     console.log("Engine base tokenId (should be 0, shares in engine)", engineBaseAfter.tokenId);
     console.log("Engine limit tokenId", engineLimitAfter.tokenId);
     console.log("Engine shares after", engineSharesAfter);
-    
+
     // Verify engine received liquidity
     assertGt(migratedBaseLiq, 0, "Should have migrated base liquidity to engine");
     assertGt(engineSharesAfter, 0, "Engine shares should be created");
-    
+
     // Verify tail position was created if there were remaining tokens
     if (migratedLimitLiq > 0) {
       assertTrue(engineLimitAfter.tokenId != 0, "Engine should have tail position");
       console.log("Tail position created with liquidity", migratedLimitLiq);
-      
+
       // Get tail position details
       (PoolKey memory tailKey, PositionInfo tailInfo) = lpm.getPoolAndPositionInfo(engineLimitAfter.tokenId);
       uint128 tailLiqOnChain = lpm.getPositionLiquidity(engineLimitAfter.tokenId);
-      
+
       console.log("Tail tickLower", int256(tailInfo.tickLower()));
       console.log("Tail tickUpper", int256(tailInfo.tickUpper()));
       console.log("Tail liquidity on-chain", uint256(tailLiqOnChain));
-      
+
       assertEq(tailLiqOnChain, migratedLimitLiq, "Tail liquidity mismatch");
     }
-    
+
     // Get vault balances after migration
     uint256 vaultAgAfter = IERC20(agToken).balanceOf(address(vault));
     uint256 vaultAltBlueAfter = IERC20(altBlue).balanceOf(address(vault));
-    
+
     console.log("\n=== Vault Balances After Migration ===");
     console.log("Vault AG", vaultAgAfter);
     console.log("Vault altBlue", vaultAltBlueAfter);
     console.log("AG delta", int256(vaultAgAfter) - int256(vaultAgBefore));
     console.log("AltBlue delta", int256(vaultAltBlueAfter) - int256(vaultAltBlueBefore));
-    
+
     console.log("\n=== Migration Successful! ===");
   }
 

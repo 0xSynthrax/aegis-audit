@@ -78,11 +78,11 @@ interface IAegisDFF {
   /// @notice Emitted when fees are collected from positions.
   event FeesCollected(PoolId indexed poolId, uint256 amountToken0, uint256 amountToken1);
 
-  /// @notice Emitted when liquidity is migrated from a DFM pool to an Engine pool.
+  /// @notice Emitted when liquidity is migrated from a V1 pool to a V2 pool.
   event PoolMigrated(
-    PoolId indexed dfmPoolId,
-    PoolId indexed enginePoolId,
-    uint256 agRecovered,
+    PoolId indexed v1PoolId,
+    PoolId indexed v2PoolId,
+    uint256 assetRecovered,
     uint256 otherRecovered,
     uint128 baseLiquidity,
     uint128 limitLiquidity
@@ -91,12 +91,6 @@ interface IAegisDFF {
   // -------------------------------------------------------------------------
   // Constant & immutable getters
   // -------------------------------------------------------------------------
-
-  /// @notice Maximum number of Uniswap V4 pools the vault will manage at once.
-  function MAX_POOLS() external pure returns (uint8);
-
-  /// @notice Basis point denominator used throughout the contract.
-  function MAX_BPS() external pure returns (uint256);
 
   /// @notice Canonical Permit2 allowance transfer helper.
   function PERMIT2() external view returns (IAllowanceTransfer);
@@ -195,21 +189,21 @@ interface IAegisDFF {
   /// @param newMaxTicks Maximum allowed tick deviation between spot and TWAP (max 200).
   function setRebalanceTwapGuard(uint32 newTwapPeriod, uint256 newMaxTicks) external;
 
-  /// @notice Approves a token for Permit2 allowance transfers (owner only).
-  /// @param token ERC20 token to approve for Permit2 transfers.
-  /// @param amount Permit2 allowance amount.
-  /// @param expiration Permit2 allowance expiration timestamp.
-  function approvePermit2Token(address token, uint160 amount, uint48 expiration) external;
+  /// @notice Grants comprehensive approvals for a token through Permit2 (owner only).
+  /// @dev Approves the token to Permit2 (ERC20 approval), then approves PositionManager,
+  ///      AegisRouter, and UniversalRouter to spend the token via Permit2.
+  /// @param token The ERC20 token to approve.
+  function approveToken(address token) external;
 
-  /// @notice Whitelists or removes a Spot hook (owner only).
+  /// @notice Whitelists or removes a V1 hook (owner only).
   /// @param hook Hook contract address.
   /// @param allowed Whether the hook should be whitelisted.
-  function setSpotHook(address hook, bool allowed) external;
+  function setV1Hook(address hook, bool allowed) external;
 
-  /// @notice Whitelists or removes an Engine hook along with its engine (owner only).
+  /// @notice Whitelists or removes a V2 hook along with its engine (owner only).
   /// @param hook Hook contract address.
   /// @param allowed Whether the hook should be whitelisted.
-  function setEngineHook(address hook, bool allowed) external;
+  function setV2Hook(address hook, bool allowed) external;
 
   /// @notice Configures the TWAP-based price validation guard for redeem and withdraw actions (owner only).
   /// @param newTwapPeriod Primary TWAP window in seconds (max 1200s).
@@ -262,14 +256,21 @@ interface IAegisDFF {
   /// @return amountToken1 Fees collected in token1.
   function collectFees(PoolId pid) external returns (uint256 amountToken0, uint256 amountToken1);
 
-  /// @notice Migrates liquidity from a DFM pool to an Engine pool (owner only).
-  /// @param dfmPid Pool identifier of the source DFM pool.
-  /// @param engineKey PoolKey of the destination Engine pool.
-  /// @return baseLiquidity Engine base liquidity minted during migration.
-  /// @return limitLiquidity Engine tail liquidity minted during migration.
-  function migratePoolToEngine(PoolId dfmPid, PoolKey calldata engineKey)
-    external
-    returns (uint128 baseLiquidity, uint128 limitLiquidity);
+  /// @notice Migrates liquidity from a V1 pool to a V2 pool (owner only).
+  /// @dev Liquidates V1 positions, removes V1 pool, adds V2 pool, creates new V2 positions.
+  ///      Slippage protection: set minBaseLiquidity=0 and minLimitLiquidity=0 to accept any result.
+  /// @param v1PoolId Pool identifier of the source V1 pool to migrate from.
+  /// @param v2PoolKey PoolKey of the destination V2 pool to migrate to.
+  /// @param minBaseLiquidity Minimum acceptable base liquidity after migration (0 = no minimum).
+  /// @param minLimitLiquidity Minimum acceptable limit liquidity after migration (0 = no minimum).
+  /// @return baseLiquidity Actual V2 base liquidity minted during migration.
+  /// @return limitLiquidity Actual V2 tail liquidity minted during migration.
+  function migratePoolFromV1ToV2(
+    PoolId v1PoolId,
+    PoolKey calldata v2PoolKey,
+    uint128 minBaseLiquidity,
+    uint128 minLimitLiquidity
+  ) external returns (uint128 baseLiquidity, uint128 limitLiquidity);
 
   /// @notice Closes all base and limit positions for a pool without redeploying (owner only).
   /// @param pid Pool identifier whose positions should be withdrawn.

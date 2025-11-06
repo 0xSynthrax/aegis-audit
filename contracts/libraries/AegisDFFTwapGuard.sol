@@ -82,13 +82,13 @@ library AegisDFFTwapGuard {
 
   /// @dev Retrieves a single TWAP tick from the appropriate oracle for the pool
   function _getSingleTwap(AegisTypes.PoolSlot storage slot, uint32 twapPeriod) private view returns (int24 twapTick) {
-    if (slot.variant == AegisTypes.HookVariant.DFM) {
-      // DFM pools use TruncGeoOracleMulti
+    if (slot.variant == AegisTypes.HookVariant.V1) {
+      // V1 pools use TruncGeoOracleMulti
       TruncGeoOracleMulti oracle = ISpot(address(slot.key.hooks)).truncGeoOracle();
       if (address(oracle) == address(0)) revert IAegisErrors.OracleMissing();
       (twapTick,) = oracle.consult(slot.key, twapPeriod);
-    } else if (slot.variant == AegisTypes.HookVariant.Engine) {
-      // Engine pools use OracleManager
+    } else if (slot.variant == AegisTypes.HookVariant.V2) {
+      // V2 pools use OracleManager
       IOracleManager oracleManager = IAegisHook(address(slot.key.hooks)).ORACLE_MANAGER();
       if (address(oracleManager) == address(0)) revert IAegisErrors.OracleMissing();
       (twapTick,) = oracleManager.consult(slot.key, uint32(twapPeriod));
@@ -103,7 +103,7 @@ library AegisDFFTwapGuard {
     view
     returns (int24 redeemTwap, int24 auxTwap, bool success)
   {
-    if (slot.variant == AegisTypes.HookVariant.DFM) {
+    if (slot.variant == AegisTypes.HookVariant.V1) {
       TruncGeoOracleMulti oracle = ISpot(address(slot.key.hooks)).truncGeoOracle();
       if (address(oracle) == address(0)) return (0, 0, false);
 
@@ -112,7 +112,7 @@ library AegisDFFTwapGuard {
       return (redeemTwap, auxTwap, true);
     }
 
-    if (slot.variant == AegisTypes.HookVariant.Engine) {
+    if (slot.variant == AegisTypes.HookVariant.V2) {
       IOracleManager oracleManager = IAegisHook(address(slot.key.hooks)).ORACLE_MANAGER();
       if (address(oracleManager) == address(0)) return (0, 0, false);
 

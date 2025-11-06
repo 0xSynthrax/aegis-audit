@@ -44,5 +44,6 @@ interface IAegisErrors {
   error InvalidMigration();
   error RedemptionRouteMissing(address token);
   error RedeemAmountTooLarge();
+  error InsufficientLiquidity();
 }
 

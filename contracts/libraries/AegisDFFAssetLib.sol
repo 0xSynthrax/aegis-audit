@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.25;
 
-import { IERC20 } from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
-
 import { Currency } from "@uniswap/v4-core/src/types/Currency.sol";
 import { PoolId } from "@uniswap/v4-core/src/types/PoolId.sol";
 import { IPoolManager } from "@uniswap/v4-core/src/interfaces/IPoolManager.sol";
@@ -32,7 +30,7 @@ library AegisDFFAssetLib {
     uint256 agTotal;
   }
 
-  struct EngineContext {
+  struct V2Context {
     IPoolManager poolManager;
     address asset;
     address vault;
@@ -46,7 +44,7 @@ library AegisDFFAssetLib {
     AegisDFFStorage.Layout storage stor = AegisDFFStorage.layout();
     uint8 n = stor.poolCount;
 
-    uint256 agTotal = IERC20(agToken).balanceOf(address(this));
+    uint256 agTotal = Currency.wrap(agToken).balanceOfSelf();
     if (n == 0 || address(poolManager) == address(0)) {
       return agTotal;
     }
@@ -60,10 +58,10 @@ library AegisDFFAssetLib {
       agTotal: 0
     });
 
-    EngineContext memory engineCtx = EngineContext({ poolManager: poolManager, asset: agToken, vault: address(this) });
+    V2Context memory v2Ctx = V2Context({ poolManager: poolManager, asset: agToken, vault: address(this) });
 
     for (uint8 i = 0; i < n; ++i) {
-      _processPoolAssets(stor, poolManager, positionManager, i, ctx, engineCtx);
+      _processPoolAssets(stor, poolManager, positionManager, i, ctx, v2Ctx);
     }
 
     ctx.agTotal += _calculateIdleTokenValues(ctx.countedTokens, ctx.numerators, ctx.denominators, ctx.counted);
@@ -76,7 +74,7 @@ library AegisDFFAssetLib {
     IPositionManager positionManager,
     uint8 index,
     AssetCalcContext memory ctx,
-    EngineContext memory engineCtx
+    V2Context memory v2Ctx
   ) private view {
     PoolId pid = stor.poolIds[index];
     AegisTypes.PoolSlot storage slot = stor.pools[pid];
@@ -91,8 +89,8 @@ library AegisDFFAssetLib {
     ctx.agTotal += _positionAgValue(slot.posBase, sqrtPriceX96, priceX192, agIsToken0, positionManager);
     ctx.agTotal += _positionAgValue(slot.posLimit, sqrtPriceX96, priceX192, agIsToken0, positionManager);
 
-    if (slot.variant == AegisTypes.HookVariant.Engine) {
-      ctx.agTotal += _engineAssetValue(slot, pid, engineCtx, sqrtPriceX96, priceX192, agIsToken0);
+    if (slot.variant == AegisTypes.HookVariant.V2) {
+      ctx.agTotal += _v2AssetValue(slot, pid, v2Ctx, sqrtPriceX96, priceX192, agIsToken0);
     }
 
     _recordTokenPricing(slot, ctx, agIsToken0, priceX192);
@@ -127,7 +125,7 @@ library AegisDFFAssetLib {
     uint8 counted
   ) private view returns (uint256 agTotal) {
     for (uint8 j = 0; j < counted; ++j) {
-      uint256 balance = IERC20(countedTokens[j]).balanceOf(address(this));
+      uint256 balance = Currency.wrap(countedTokens[j]).balanceOfSelf();
       if (balance == 0) continue;
       agTotal += FullMath.mulDiv(balance, numerators[j], denominators[j]);
     }
@@ -179,10 +177,10 @@ library AegisDFFAssetLib {
   }
 
   // -------------------------------------------------------------------------
-  // Engine helpers (migrated from AegisDFFEngineLib)
+  // V2 helpers (migrated from AegisDFFEngineLib)
   // -------------------------------------------------------------------------
 
-  function engineShareInfo(AegisTypes.PoolSlot storage slot, PoolId pid, address owner)
+  function v2ShareInfo(AegisTypes.PoolSlot storage slot, PoolId pid, address owner)
     internal
     view
     returns (uint256 shareBalance, uint256 totalShares)
@@ -195,34 +193,33 @@ library AegisDFFAssetLib {
     totalShares = AegisStateLibrary.getTotalSupply(engine, shareId);
   }
 
-  function _engineAssetValue(
+  function _v2AssetValue(
     AegisTypes.PoolSlot storage slot,
     PoolId pid,
-    EngineContext memory ctx,
+    V2Context memory ctx,
     uint160 sqrtPriceX96,
     uint256 priceX192,
     bool agIsToken0
   ) private view returns (uint256) {
-    (uint256 shareBalance, uint256 totalShares) = engineShareInfo(slot, pid, ctx.vault);
+    (uint256 shareBalance, uint256 totalShares) = v2ShareInfo(slot, pid, ctx.vault);
     if (shareBalance == 0 || totalShares == 0) return 0;
 
-    uint256 value =
-      _engineLiquidityValue(slot, pid, ctx, sqrtPriceX96, priceX192, agIsToken0, shareBalance, totalShares);
-    value += _engineIdleValue(slot, priceX192, agIsToken0, shareBalance, totalShares);
+    uint256 value = _v2LiquidityValue(slot, pid, ctx, sqrtPriceX96, priceX192, agIsToken0, shareBalance, totalShares);
+    value += _v2IdleValue(slot, priceX192, agIsToken0, shareBalance, totalShares);
     return value;
   }
 
-  function _engineLiquidityValue(
+  function _v2LiquidityValue(
     AegisTypes.PoolSlot storage slot,
     PoolId pid,
-    EngineContext memory ctx,
+    V2Context memory ctx,
     uint160 sqrtPriceX96,
     uint256 priceX192,
     bool agIsToken0,
     uint256 shareBalance,
     uint256 totalShares
   ) private view returns (uint256) {
-    uint128 totalLiq = _engineTotalLiquidity(slot, pid, ctx);
+    uint128 totalLiq = _v2TotalLiquidity(slot, pid, ctx);
     if (totalLiq == 0) return 0;
 
     uint256 ownedLiq = FullMath.mulDiv(totalLiq, shareBalance, totalShares);
@@ -235,21 +232,19 @@ library AegisDFFAssetLib {
     return _tokenPairToAg(amount0, amount1, priceX192, agIsToken0);
   }
 
-  function _engineIdleValue(
+  function _v2IdleValue(
     AegisTypes.PoolSlot storage slot,
     uint256 priceX192,
     bool agIsToken0,
     uint256 shareBalance,
     uint256 totalShares
   ) private view returns (uint256) {
-    address token0 = Currency.unwrap(slot.key.currency0);
-    uint256 idle0 = IERC20(token0).balanceOf(slot.engine);
+    uint256 idle0 = slot.key.currency0.balanceOf(slot.engine);
     if (idle0 != 0) {
       idle0 = FullMath.mulDiv(idle0, shareBalance, totalShares);
     }
 
-    address token1 = Currency.unwrap(slot.key.currency1);
-    uint256 idle1 = IERC20(token1).balanceOf(slot.engine);
+    uint256 idle1 = slot.key.currency1.balanceOf(slot.engine);
     if (idle1 != 0) {
       idle1 = FullMath.mulDiv(idle1, shareBalance, totalShares);
     }
@@ -258,7 +253,7 @@ library AegisDFFAssetLib {
     return _tokenPairToAg(idle0, idle1, priceX192, agIsToken0);
   }
 
-  function _engineTotalLiquidity(AegisTypes.PoolSlot storage slot, PoolId pid, EngineContext memory ctx)
+  function _v2TotalLiquidity(AegisTypes.PoolSlot storage slot, PoolId pid, V2Context memory ctx)
     private
     view
     returns (uint128 liquidity)
