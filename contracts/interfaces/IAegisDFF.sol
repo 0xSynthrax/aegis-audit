@@ -134,13 +134,12 @@ interface IAegisDFF {
 
   /// @notice Returns the stored configuration for a hook address.
   /// @param hook Hook contract to inspect.
-  /// @return allowed Whether the hook is whitelisted.
-  /// @return variant Hook variant (DFM or Engine).
+  /// @return variant Hook variant (None if not allowed, V1/V2 if allowed).
   /// @return engine Associated engine address for engine hooks.
   function hookConfigs(address hook)
     external
     view
-    returns (bool allowed, AegisTypes.HookVariant variant, address engine);
+    returns (AegisTypes.HookVariant variant, address engine);
 
   /// @notice Returns complete pool information including variant, engine, and current NFT positions.
   /// @param pid Pool identifier to inspect.

@@ -5,6 +5,7 @@ import { PoolKey } from "@uniswap/v4-core/src/types/PoolKey.sol";
 
 library AegisTypes {
   enum HookVariant {
+    None,
     V1,
     V2
   }

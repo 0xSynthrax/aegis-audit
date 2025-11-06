@@ -9,7 +9,6 @@ library AegisDFFStorage {
   bytes32 internal constant STORAGE_SLOT = keccak256("aegis.storage.AegisDFF");
 
   struct HookConfig {
-    bool allowed;
     AegisTypes.HookVariant variant;
     address engine;
   }

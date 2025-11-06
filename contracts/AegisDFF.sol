@@ -123,10 +123,10 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
     public
     view
     override
-    returns (bool allowed, AegisTypes.HookVariant variant, address engine)
+    returns (AegisTypes.HookVariant variant, address engine)
   {
     AegisDFFStorage.HookConfig storage cfg = _layout().hookConfigs[hook];
-    return (cfg.allowed, cfg.variant, cfg.engine);
+    return (cfg.variant, cfg.engine);
   }
 
   /// @inheritdoc IAegisDFF
@@ -177,9 +177,8 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
     if (hook == address(0)) revert InvalidHook();
     AegisDFFStorage.Layout storage stor = _layout();
     if (allowed) {
-      // FIXME: is the "allowed" field redundant as if it exists in the config then is it not allowed?
       stor.hookConfigs[hook] =
-        AegisDFFStorage.HookConfig({ allowed: true, variant: AegisTypes.HookVariant.V1, engine: address(0) });
+        AegisDFFStorage.HookConfig({ variant: AegisTypes.HookVariant.V1, engine: address(0) });
     } else {
       delete stor.hookConfigs[hook];
     }
@@ -210,7 +209,7 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
     if (engineAddr == address(0)) revert EngineMissing();
 
     stor.hookConfigs[hook] =
-      AegisDFFStorage.HookConfig({ allowed: true, variant: AegisTypes.HookVariant.V2, engine: engineAddr });
+      AegisDFFStorage.HookConfig({ variant: AegisTypes.HookVariant.V2, engine: engineAddr });
 
     // FIXME: this can be done in the same one time function that initializes the AegisRouter and AegisEngine contracts
     // The vault must allow the router to burn its engine shares during redemptions
@@ -254,7 +253,7 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
     if (!(currency0 == assetCurrency) && !(currency1 == assetCurrency)) revert PoolMissingAsset();
 
     AegisDFFStorage.HookConfig memory config = stor.hookConfigs[address(key.hooks)];
-    if (!config.allowed) revert HookNotAllowed();
+    if (config.variant == AegisTypes.HookVariant.None) revert HookNotAllowed();
 
     idx = stor.poolCount;
     stor.poolIds[idx] = pid;
@@ -275,8 +274,8 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
 
   /// @inheritdoc IAegisDFF
   function removePool(PoolId pid) external override onlyOwner {
-    // FIXME: "address(this)" below is unnecessary
-    uint8 idx = _removePool(_layout(), pid, address(this));
+    
+    uint8 idx = _removePool(_layout(), pid);
     emit PoolRemoved(pid, idx);
   }
 
@@ -510,7 +509,7 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
 
     // Validate V2 pool key is for a V2 hook
     AegisDFFStorage.HookConfig memory v2Config = stor.hookConfigs[address(v2PoolKey.hooks)];
-    if (!v2Config.allowed) revert HookNotAllowed();
+    if (v2Config.variant == AegisTypes.HookVariant.None) revert HookNotAllowed();
     if (v2Config.variant != AegisTypes.HookVariant.V2) revert InvalidHookVariant();
 
     // Ensure both pools use the same currency pair
@@ -558,7 +557,7 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
     // ========== REGISTRY UPDATE PHASE ==========
 
     // Remove V1 pool from vault registry
-    uint8 v1Idx = _removePool(stor, v1PoolId, address(this));
+    uint8 v1Idx = _removePool(stor, v1PoolId);
 
     // Add V2 pool to vault registry (with empty positions initially)
     PoolId v2PoolId = v2PoolKey.toId();
@@ -905,7 +904,7 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
     ctx.netBps = netBps;
   }
 
-  function _removePool(AegisDFFStorage.Layout storage stor, PoolId pid, address vault) private returns (uint8 idx) {
+  function _removePool(AegisDFFStorage.Layout storage stor, PoolId pid) private returns (uint8 idx) {
     // Lookup and guard against unknown pool IDs
     AegisTypes.PoolSlot storage slot = stor.pools[pid];
     if (!slot.used) revert UnknownPool();
@@ -916,7 +915,7 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
     // V2 variants also need to verify that the vault no longer owns engine shares.
     if (slot.variant == AegisTypes.HookVariant.V2) {
       // FIXME: you're passing "address(this)" for vault, which is unnecessary, you can simply use address(this) directly in the v2ShareInfo function
-      (uint256 shareBalance,) = AegisDFFAssetLib.v2ShareInfo(slot, pid, vault);
+      (uint256 shareBalance,) = AegisDFFAssetLib.v2ShareInfo(slot, pid, address(this));
       if (shareBalance != 0) revert ActivePositions();
     }
 
