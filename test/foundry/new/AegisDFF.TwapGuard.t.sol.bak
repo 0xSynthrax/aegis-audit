@@ -10,6 +10,7 @@ import { TickMath } from "@uniswap/v4-core/src/libraries/TickMath.sol";
 import { StateLibrary } from "@uniswap/v4-core/src/libraries/StateLibrary.sol";
 import { SwapParams } from "@uniswap/v4-core/src/types/PoolOperation.sol";
 import { PoolSwapTest } from "@uniswap/v4-core/src/test/PoolSwapTest.sol";
+import { IPositionManager } from "@uniswap/v4-periphery/src/interfaces/IPositionManager.sol";
 
 import { MockERC20 } from "solmate/src/test/utils/mocks/MockERC20.sol";
 
@@ -37,7 +38,7 @@ contract AegisDFFTwapGuardTest is Base_Test {
     agToken = Currency.unwrap(currency0);
     blueToken = Currency.unwrap(currency1);
 
-    vault = new AegisDFF(IERC20Metadata(agToken), "Guard", permit2, block.timestamp, manager);
+    vault = new AegisDFF(IERC20Metadata(agToken), "Guard", permit2, block.timestamp, manager, IPositionManager(address(lpm)));
     vault.setSpotHook(address(spot), true);
     vault.addPool(poolKey);
 
@@ -52,7 +53,7 @@ contract AegisDFFTwapGuardTest is Base_Test {
   }
 
   function test_RebalanceRevertsWhenTwapDeviationExceedsMaxTicks() public {
-    vault.setPriceGuard(60, 5);
+    vault.setRebalanceTwapGuard(60, 5);
     vm.warp(block.timestamp + 61);
     _swap(true, LARGE_SWAP);
     TruncGeoOracleMulti oracle = TruncGeoOracleMulti(address(spot.truncGeoOracle()));
@@ -71,7 +72,7 @@ contract AegisDFFTwapGuardTest is Base_Test {
   }
 
   function test_RebalanceRevertsForNegativeDeviation() public {
-    vault.setPriceGuard(60, 5);
+    vault.setRebalanceTwapGuard(60, 5);
     vm.warp(block.timestamp + 61);
     _swap(false, LARGE_SWAP);
     TruncGeoOracleMulti oracle = TruncGeoOracleMulti(address(spot.truncGeoOracle()));
@@ -90,7 +91,7 @@ contract AegisDFFTwapGuardTest is Base_Test {
   }
 
   function test_RebalanceSucceedsWithinGuard() public {
-    vault.setPriceGuard(60, 500);
+    vault.setRebalanceTwapGuard(60, 200);
     vm.warp(block.timestamp + 61);
     _swap(true, SMALL_SWAP);
     (uint128 baseLiq,) = vault.rebalanceFullRange(pid);
@@ -102,7 +103,7 @@ contract AegisDFFTwapGuardTest is Base_Test {
   }
 
   function test_RebalanceBypassesGuardWhenDisabled() public {
-    vault.setPriceGuard(0, 0);
+    vault.setRebalanceTwapGuard(0, 0);
     vm.warp(block.timestamp + 61);
     _swap(true, LARGE_SWAP);
     vault.rebalanceFullRange(pid);

@@ -38,7 +38,7 @@ contract AegisDFFRebalanceFullRangeTest is AegisDFFSeedTest {
 
   function testSeedSwapRebalanceEnginePool() public {
     vm.prank(owner);
-    vault.setPriceGuard(0, 0);
+    vault.setRebalanceTwapGuard(0, 0);
 
     (, int24 spotTickBefore,,) = StateLibrary.getSlot0(manager, enginePid);
     int24 spacing = engineKey.tickSpacing;
@@ -73,7 +73,7 @@ contract AegisDFFRebalanceFullRangeTest is AegisDFFSeedTest {
 
   function testSeedSwapRebalanceDfmPool() public {
     vm.prank(owner);
-    vault.setPriceGuard(0, 0);
+    vault.setRebalanceTwapGuard(0, 0);
 
     (, int24 spotTickBefore,,) = StateLibrary.getSlot0(manager, dfmPid);
     int24 spacing = poolKey.tickSpacing;
@@ -102,7 +102,7 @@ contract AegisDFFRebalanceFullRangeTest is AegisDFFSeedTest {
 
   function testFullRangeGrowthMigrateToEngineThenGrow() public {
     vm.prank(owner);
-    vault.setPriceGuard(0, 0);
+    vault.setRebalanceTwapGuard(0, 0);
 
     vm.prank(owner);
     //IERC20(blueToken).transfer(address(vault), DFM_BLUE_BUFFER);
@@ -113,8 +113,7 @@ contract AegisDFFRebalanceFullRangeTest is AegisDFFSeedTest {
     uint128 seeded = vault.seedPool(dfmPid, SQRT_PRICE_1_1, DFM_AG_SEED, tailLower, tailUpper);
     assertGt(seeded, 0, "dfm seed should mint liquidity");
 
-    vm.prank(owner);
-    vault.deposit(DFM_TOTAL_DEPOSIT + 10e24, owner);
+    // Owner already has shares from setUp, no need to deposit (deposit is disabled)
 
     //MockERC20(blueToken).mint(user1, DFM_INITIAL_SWAP_IN * 10);
     vm.prank(user1);
@@ -147,8 +146,7 @@ contract AegisDFFRebalanceFullRangeTest is AegisDFFSeedTest {
     vm.prank(owner);
     vault.migratePoolToEngine(dfmPid, enginePid);
 
-    vm.prank(owner);
-    vault.deposit(ENGINE_TOTAL_DEPOSIT, owner);
+    // Owner already has shares from setUp, no need to deposit (deposit is disabled)
 
     uint256 shareId = _engineShareId();
     uint256 previousShares = engine.balanceOf(address(vault), shareId);

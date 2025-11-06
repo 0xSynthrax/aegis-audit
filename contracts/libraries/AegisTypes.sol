@@ -20,7 +20,6 @@ library AegisTypes {
     PoolKey key;
     PositionInfo posBase;
     PositionInfo posLimit;
-    int24 alignedTick;
     address engine;
   }
 

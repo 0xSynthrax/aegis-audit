@@ -12,6 +12,24 @@ git = "https://github.com/labs-solo/aegis-engine.git"
 rev = "b468aba0b71bb2d81d5d51458d1b63de2262d15b"
 
 [[dependencies]]
+name = "@uniswap/universal-router"
+version = "main"
+git = "https://github.com/Uniswap/universal-router.git"
+rev = "e1848a7a33b0b80f92460dacdf9491434351fefe"
+
+[[dependencies]]
+name = "@uniswap/v2-core"
+version = "1.0.1"
+git = "https://github.com/Uniswap/v2-core.git"
+rev = "4dd59067c76dea4a0e8e4bfdda41877a6b16dedc"
+
+[[dependencies]]
+name = "@uniswap/v3-core"
+version = "1.0.0"
+git = "https://github.com/Uniswap/v3-core.git"
+rev = "e3589b192d0be27e100cd0daaf6c97204fdb1899"
+
+[[dependencies]]
 name = "aegis-dfm"
 version = "1.0.0"
 git = "https://github.com/labs-solo/AEGIS_DFM.git"

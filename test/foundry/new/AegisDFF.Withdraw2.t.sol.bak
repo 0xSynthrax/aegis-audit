@@ -137,7 +137,6 @@ contract AegisDFFWithdraw2Test is AegisDFFRebalanceFullRangeTest {
     uint256 totalAssets = vault.totalAssets();
     console2.log("=== Withdrawal Size Analysis ===");
     console2.log("Total vault assets:", totalAssets);
-    console2.log("Current overshoot setting:", vault.withdrawOvershootBps(), "bps");
     console2.log("");
 
     // Test various withdrawal percentages
@@ -159,10 +158,7 @@ contract AegisDFFWithdraw2Test is AegisDFFRebalanceFullRangeTest {
       uint256 requestedAssets = Math.mulDiv(totalAssets, testPcts[i], 10_000);
       if (requestedAssets == 0) continue;
 
-      // Get current overshoot setting
-      uint256 currentOvershoot = vault.withdrawOvershootBps();
-
-      results[i] = _testWithdrawWithCustomOvershoot(requestedAssets, currentOvershoot);
+      results[i] = _testWithdrawWithCustomOvershoot(requestedAssets, 0);
 
       _logResult(results[i], i + 1);
     }
@@ -232,9 +228,7 @@ contract AegisDFFWithdraw2Test is AegisDFFRebalanceFullRangeTest {
           // Reset by depositing back
           uint256 agBalance = IERC20(agToken).balanceOf(owner);
           if (agBalance > 0) {
-            vm.startPrank(owner);
-            IERC20(agToken).approve(address(vault), agBalance);
-            vault.deposit(agBalance, owner);
+            // Owner already has shares from setUp, no need to deposit (deposit is disabled)
             vm.stopPrank();
           }
         }
@@ -290,7 +284,7 @@ contract AegisDFFWithdraw2Test is AegisDFFRebalanceFullRangeTest {
       if (vault.balanceOf(owner) == 0) break;
 
       uint256 requestedAssets = Math.mulDiv(totalAssets, testPcts[i], 10_000);
-      WithdrawResult memory result = _testWithdrawWithCustomOvershoot(requestedAssets, vault.withdrawOvershootBps());
+      WithdrawResult memory result = _testWithdrawWithCustomOvershoot(requestedAssets, 0);
 
       console2.log("Test %d: %d.%d%% withdrawal", i + 1, testPcts[i] / 100, testPcts[i] % 100);
       console2.log("  Requested:", result.requestedAssets);
@@ -398,7 +392,7 @@ contract AegisDFFWithdraw2Test is AegisDFFRebalanceFullRangeTest {
       uint256 currentAssets = vault.totalAssets();
       uint256 requestedAssets = currentAssets / 10; // 10% of current
 
-      WithdrawResult memory result = _testWithdrawWithCustomOvershoot(requestedAssets, vault.withdrawOvershootBps());
+      WithdrawResult memory result = _testWithdrawWithCustomOvershoot(requestedAssets, 0);
 
       console2.log("Withdrawal #%d:", i + 1);
       console2.log("  Vault assets before:", currentAssets);

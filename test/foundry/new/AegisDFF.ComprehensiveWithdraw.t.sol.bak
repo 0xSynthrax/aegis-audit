@@ -21,10 +21,6 @@ contract AegisDFFComprehensiveWithdrawTest is AegisDFFRebalanceFullRangeTest {
     // Provide vault with cushion for settlement
     MockERC20(agToken).mint(address(vault), 1e24);
     MockERC20(blueToken).mint(address(vault), 1e23);
-
-    // Enable two-stage withdraw with default params
-    vm.prank(owner);
-    vault.setWithdrawParams(500);
   }
 
   /// @notice Setup DFM pool with seed, swap, and full range rebalance

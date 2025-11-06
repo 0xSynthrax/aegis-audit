@@ -33,7 +33,6 @@ library AegisDFFTwapGuard {
     PoolId pid,
     AegisTypes.PoolSlot storage slot
   ) internal view {
-    // Skip if guard is disabled
     if (stor.twapPeriod == 0 || stor.twapMaxTicks == 0) return;
 
     int24 twapTick = _getSingleTwap(slot, stor.twapPeriod);

@@ -16,7 +16,8 @@ forge_version = ">=1.4.4"
 
 # Solidity compiler settings
 # solc_version = "0.8.26"
-optimizer = false
+optimizer = true
+optimizer_runs = 1
 bytecode_hash = "none"  # Must match hardhat.config.ts for cross-tool compatibility
 via_ir = true
 ignored_error_codes = [5574]  # Allow version pragma mismatch warnings
@@ -75,3 +76,6 @@ aegis-dfm = { version = "1.0.0", git = "https://github.com/labs-solo/AEGIS_DFM.g
 "@solo-labs/aegis-engine" = { version = "1.0.0", git = "https://github.com/labs-solo/aegis-engine.git", branch = "main" }
 solmate = { version = "main", git = "https://github.com/transmissions11/solmate.git", branch = "main" }
 permit2 = { version = "main", git = "https://github.com/Uniswap/permit2.git", branch = "main" }
+"@uniswap/universal-router" = { version = "main", git = "https://github.com/Uniswap/universal-router.git", branch = "main" }
+"@uniswap/v2-core" = { version = "1.0.1", git = "https://github.com/Uniswap/v2-core.git", tag = "v1.0.1" }
+"@uniswap/v3-core" = { version = "1.0.0", git = "https://github.com/Uniswap/v3-core.git", tag = "v1.0.0" }

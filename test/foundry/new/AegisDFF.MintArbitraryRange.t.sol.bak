@@ -12,7 +12,7 @@ import "./AegisDFF.Seed.t.sol";
 contract AegisDFFMintArbitraryRangeTest is AegisDFFSeedTest {
   function testMintArbitraryRangeDfmPool() public {
     vm.prank(owner);
-    vault.setPriceGuard(0, 0);
+    vault.setRebalanceTwapGuard(0, 0);
 
     (, int24 spotTickBefore,,) = StateLibrary.getSlot0(manager, dfmPid);
     int24 spacing = poolKey.tickSpacing;
@@ -59,7 +59,7 @@ contract AegisDFFMintArbitraryRangeTest is AegisDFFSeedTest {
 
   function testMintArbitraryRangeEnginePool() public {
     vm.prank(owner);
-    vault.setPriceGuard(0, 0);
+    vault.setRebalanceTwapGuard(0, 0);
 
     (, int24 spotTickBefore,,) = StateLibrary.getSlot0(manager, enginePid);
     int24 spacing = engineKey.tickSpacing;

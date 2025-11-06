@@ -3,9 +3,7 @@ pragma solidity ^0.8.25;
 
 interface IAegisErrors {
   error InvalidStart();
-  error PoolManagerNotSet();
-  error PositionManagerNotSet();
-  error AegisRouterNotSet();
+  error NullAddress();
   error InvalidBasisPoints();
   error InvalidHook();
   error MaxPoolsExceeded();
@@ -33,6 +31,7 @@ interface IAegisErrors {
   error EngineLiquidityUnavailable();
   error PoolTokenMismatch();
   error InvalidHookVariant();
+  error InvalidToken();
   error DepositsDisabled();
   error WithdrawConvergenceFailed();
   error InsufficientWithdrawOutput();
@@ -43,4 +42,7 @@ interface IAegisErrors {
   error OracleUnavailable();
   error PoolNotInitialized();
   error InvalidMigration();
+  error RedemptionRouteMissing(address token);
+  error RedeemAmountTooLarge();
 }
+

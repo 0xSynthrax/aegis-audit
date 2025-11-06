@@ -22,25 +22,26 @@ import { PoolIdLibrary } from "@uniswap/v4-core/src/types/PoolId.sol";
 import { Currency, CurrencyLibrary } from "@uniswap/v4-core/src/types/Currency.sol";
 import { StateLibrary } from "@uniswap/v4-core/src/libraries/StateLibrary.sol";
 import { TickMath } from "@uniswap/v4-core/src/libraries/TickMath.sol";
-import { LiquidityAmounts } from "aegis-dfm/libraries/LiquidityAmounts.sol";
-import { FullMath } from "@uniswap/v4-core/src/libraries/FullMath.sol";
 import { IPositionManager } from "@uniswap/v4-periphery/src/interfaces/IPositionManager.sol";
 import { PositionInfoLibrary, PositionInfo } from "@uniswap/v4-periphery/src/libraries/PositionInfoLibrary.sol";
 import { Actions } from "@uniswap/v4-periphery/src/libraries/Actions.sol";
+import { IAegisEngine } from "@solo-labs/aegis-engine/contracts/interfaces/IAegisEngine.sol";
 import { IAegisHook } from "@solo-labs/aegis-engine/contracts/interfaces/IAegisHook.sol";
 import { IAegisRouterV1 } from "@solo-labs/aegis-engine/contracts/interfaces/IAegisRouterV1.sol";
 
 import { AegisTypes } from "./libraries/AegisTypes.sol";
 import { IAegisErrors } from "./interfaces/IAegisErrors.sol";
-import { AegisDFFEngineLib } from "./libraries/AegisDFFEngineLib.sol";
+import { IAegisDFF } from "./interfaces/IAegisDFF.sol";
 import { AegisDFFStorage } from "./libraries/AegisDFFStorage.sol";
-import { AegisDFFRedeemLibV2 } from "./libraries/AegisDFFRedeemLibV2.sol";
+import { AegisDFFRedeemLib } from "./libraries/AegisDFFRedeemLib.sol";
 import { AegisDFFPositionLib } from "./libraries/AegisDFFPositionLib.sol";
+import { AegisDFFAssetLib } from "./libraries/AegisDFFAssetLib.sol";
 import { AegisDFFTwapGuard } from "./libraries/AegisDFFTwapGuard.sol";
+import { IUniversalRouter } from "./interfaces/external/IUniversalRouter.sol";
 
 /// @title AegisDFF
 /// @notice Vault that manages Uniswap v4 positions via PositionManager NFTs
-contract AegisDFF is ERC4626, Ownable2Step, IAegisErrors, IERC721Receiver, ReentrancyGuard {
+contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IAegisErrors, IAegisDFF {
   using PoolIdLibrary for PoolKey;
   using CurrencyLibrary for Currency;
   using SafeERC20 for IERC20;
@@ -48,61 +49,16 @@ contract AegisDFF is ERC4626, Ownable2Step, IAegisErrors, IERC721Receiver, Reent
 
   uint8 public constant MAX_POOLS = 5;
   uint256 public constant MAX_BPS = 10_000;
-  address internal constant PERMIT2_CANONICAL = 0x000000000022D473030F116dDEE9F6B43aC78BA3;
+  uint256 public constant POSITIONS_FEE_BPS = 250;
+  uint256 public constant OTHER_FEE_BPS = 500;
 
   IAllowanceTransfer public immutable PERMIT2;
   IPoolManager public immutable POOL_MANAGER;
   IPositionManager public immutable POSITION_MANAGER;
   IAegisRouterV1 public immutable AEGIS_ROUTER;
+  IUniversalRouter public immutable UNIVERSAL_ROUTER;
   uint256 public immutable REBALANCE_START;
 
-  // ---------- Events ----------
-  event PoolAdded(PoolId indexed poolId, uint8 indexed idx, PoolKey key);
-  event PoolRemoved(PoolId indexed poolId, uint8 indexed idx);
-  event PoolSeeded(
-    PoolId indexed poolId, uint256 agSpent, uint128 liquidity, int24 tickLower, int24 tickUpper, bytes32 salt
-  );
-  event PoolSeededFromNft(
-    PoolId indexed poolId,
-    uint256 indexed tokenId,
-    uint256 agRecovered,
-    uint256 otherBalanceAfter,
-    uint128 liquidity,
-    int24 tickLower,
-    int24 tickUpper
-  );
-  event RangeMinted(
-    PoolId indexed poolId,
-    bool baseSlot,
-    uint256 agSpent,
-    uint128 liquidity,
-    int24 tickLower,
-    int24 tickUpper,
-    bytes32 salt
-  );
-  event Rebalanced(PoolId indexed poolId, uint128 baseLiquidity, uint128 tailLiquidity);
-  event RedeemFromPool(
-    PoolId indexed poolId,
-    address indexed owner,
-    address indexed receiver,
-    uint256 sharesBurned,
-    uint256 amountToken0,
-    uint256 amountToken1,
-    uint256 amountAg
-  );
-  event RedeemedAegis(
-    PoolId indexed poolId, address indexed owner, address indexed receiver, uint256 sharesBurned, uint256 amountAg
-  );
-  event RedeemIdleShare(address indexed owner, address indexed receiver, uint256 sharesBurned, uint256 agAmount);
-  event FeesCollected(PoolId indexed poolId, uint256 amountToken0, uint256 amountToken1);
-  event PoolMigrated(
-    PoolId indexed dfmPoolId,
-    PoolId indexed enginePoolId,
-    uint256 agRecovered,
-    uint256 otherRecovered,
-    uint128 baseLiquidity,
-    uint128 limitLiquidity
-  );
   error HighVolatility(int24 twapTick, int24 spotTick, uint256 threshold);
   error UnexpectedNftSender(address sender);
   error NftLiquidityZero();
@@ -112,24 +68,24 @@ contract AegisDFF is ERC4626, Ownable2Step, IAegisErrors, IERC721Receiver, Reent
   constructor(
     IERC20Metadata asset_,
     string memory chain_,
-    IAllowanceTransfer overridePermit2,
+    IAllowanceTransfer permit2_,
     uint256 rebalanceStart_,
     IPoolManager poolManager_,
     IPositionManager positionManager_,
-    IAegisRouterV1 aegisRouter_
+    IAegisRouterV1 aegisRouter_,
+    IUniversalRouter universalRouter_
   )
     ERC20(string.concat("Aegis DFF-", chain_), string.concat("AGFF-", chain_))
     ERC4626(IERC20(address(asset_)))
     Ownable(msg.sender)
   {
     if (rebalanceStart_ < block.timestamp) revert InvalidStart();
-    if (address(poolManager_) == address(0)) revert PoolManagerNotSet();
-    if (address(positionManager_) == address(0)) revert PositionManagerNotSet();
-    if (address(aegisRouter_) == address(0)) revert AegisRouterNotSet();
     
+    PERMIT2 = permit2_;
     POOL_MANAGER = poolManager_;
     POSITION_MANAGER = positionManager_;
     AEGIS_ROUTER = aegisRouter_;
+    UNIVERSAL_ROUTER = universalRouter_;
     REBALANCE_START = rebalanceStart_;
 
     AegisDFFStorage.Layout storage stor = _layout();
@@ -139,14 +95,8 @@ contract AegisDFF is ERC4626, Ownable2Step, IAegisErrors, IERC721Receiver, Reent
     stor.redeemAuxTwapPeriod = 300; // 5 minute auxiliary TWAP
     stor.redeemTwapMaxTicks = 100; // Default threshold
 
-    address chosen = address(overridePermit2);
-    if (chosen == address(0)) {
-      chosen = PERMIT2_CANONICAL;
-    }
-    PERMIT2 = IAllowanceTransfer(chosen);
-
-    IERC20(address(asset_)).approve(chosen, type(uint256).max);
-    PERMIT2.approve(address(asset_), address(this), type(uint160).max, type(uint48).max);
+    IERC20(address(asset_)).approve(address(permit2_), type(uint256).max);
+    permit2_.approve(address(asset_), address(this), type(uint160).max, type(uint48).max);
 
     // Mint initial 1 billion shares to deployer
     _mint(msg.sender, 1_000_000_000 * 10 ** decimals());
@@ -154,79 +104,46 @@ contract AegisDFF is ERC4626, Ownable2Step, IAegisErrors, IERC721Receiver, Reent
 
   // ---------- Getters ----------
 
-  /// @notice Returns the Uniswap V4 PoolManager contract address
-  function poolManager() public view returns (IPoolManager) {
-    return POOL_MANAGER;
-  }
-
-  /// @notice Returns the pool ID at the given index in the active pools array
-  function poolIds(uint256 index) public view returns (PoolId) {
+  /// @inheritdoc IAegisDFF
+  function poolIds(uint256 index) public view override returns (PoolId) {
     return _layout().poolIds[index];
   }
 
-  /// @notice Returns the total number of active pools managed by this vault
-  function poolCount() public view returns (uint8) {
+  /// @inheritdoc IAegisDFF
+  function poolCount() public view override returns (uint8) {
     return _layout().poolCount;
   }
 
-  /// @notice Returns the full pool slot data for a given pool ID
-  function pools(PoolId pid) public view returns (AegisTypes.PoolSlot memory) {
+  /// @inheritdoc IAegisDFF
+  function pools(PoolId pid) public view override returns (AegisTypes.PoolSlot memory) {
     return _layout().pools[pid];
   }
 
-  /// @notice Returns the array index for a given pool ID
-  function poolIndex(PoolId pid) public view returns (uint8) {
+  /// @inheritdoc IAegisDFF
+  function poolIndex(PoolId pid) public view override returns (uint8) {
     return _layout().poolIndex[pid];
   }
 
-  /// @notice Returns the TWAP period in seconds used for price validation
-  function twapPeriod() public view returns (uint32) {
-    return _layout().twapPeriod;
-  }
-
-  /// @notice Returns the maximum allowed tick deviation between spot and TWAP prices
-  function twapMaxTicks() public view returns (uint256) {
-    return _layout().twapMaxTicks;
-  }
-
-  /// @notice Returns the primary TWAP period for redeem protection in seconds
-  function redeemTwapPeriod() public view returns (uint32) {
-    return _layout().redeemTwapPeriod;
-  }
-
-  /// @notice Returns the auxiliary TWAP period for redeem protection in seconds
-  function redeemAuxTwapPeriod() public view returns (uint32) {
-    return _layout().redeemAuxTwapPeriod;
-  }
-
-  /// @notice Returns the maximum allowed tick deviation for redeem TWAP protection
-  function redeemTwapMaxTicks() public view returns (uint256) {
-    return _layout().redeemTwapMaxTicks;
-  }
-
-  /// @notice Returns the configuration for a specific hook address
-  /// @return allowed Whether the hook is whitelisted
-  /// @return variant The hook variant type (DFM or Engine)
-  /// @return engine The associated engine address for Engine hooks
+  /// @inheritdoc IAegisDFF
   function hookConfigs(address hook)
     public
     view
+    override
     returns (bool allowed, AegisTypes.HookVariant variant, address engine)
   {
     AegisDFFStorage.HookConfig storage cfg = _layout().hookConfigs[hook];
     return (cfg.allowed, cfg.variant, cfg.engine);
   }
 
-  /// @notice Returns complete pool information including variant and engine
-  /// @param pid The pool ID to query
+  /// @inheritdoc IAegisDFF
   function getPoolInfo(PoolId pid)
     external
     view
+    override
     returns (
       AegisTypes.HookVariant variant,
       PoolKey memory key,
       address engine,
-      int24 alignedTick,
       AegisTypes.PositionInfo memory posBase,
       AegisTypes.PositionInfo memory posLimit
     )
@@ -235,48 +152,30 @@ contract AegisDFF is ERC4626, Ownable2Step, IAegisErrors, IERC721Receiver, Reent
     AegisTypes.PoolSlot storage slot = stor.pools[pid];
     if (!slot.used) revert UnknownPool();
 
-    return (slot.variant, slot.key, slot.engine, slot.alignedTick, slot.posBase, slot.posLimit);
+    return (slot.variant, slot.key, slot.engine, slot.posBase, slot.posLimit);
   }
 
-  /// @notice Check if a pool is actively managed by the vault
-  /// @param pid The pool ID to check
-  /// @return True if pool is active
-  function isPoolActive(PoolId pid) external view returns (bool) {
+  /// @inheritdoc IAegisDFF
+  function isPoolActive(PoolId pid) external view override returns (bool) {
     return _layout().pools[pid].used;
   }
 
-  /// @notice Returns the number of active pools
-  /// @return Number of pools currently managed
-  function activePoolCount() external view returns (uint8) {
+  /// @inheritdoc IAegisDFF
+  function activePoolCount() external view override returns (uint8) {
     return _layout().poolCount;
   }
 
   // ---------- Admin ----------
 
-  /// @notice Configures the TWAP-based price validation guard parameters for rebalancing (owner only)
-  /// @param newTwapPeriod Time window in seconds for TWAP calculation (max 1200s)
-  /// @param newMaxTicks Maximum allowed tick deviation between spot and TWAP (max 200)
-  function setRebalanceTwapGuard(uint32 newTwapPeriod, uint256 newMaxTicks) external onlyOwner {
-    if (newTwapPeriod > 1200) revert InvalidTwapPeriod();
-    if (newMaxTicks > 200) revert InvalidTickDeviation();
-    AegisDFFStorage.Layout storage stor = _layout();
-    stor.twapPeriod = newTwapPeriod;
-    stor.twapMaxTicks = newMaxTicks;
-  }
 
-  /// @notice Approves a token for Permit2 allowance transfers (owner only)
-  /// @param token The token address to approve
-  /// @param amount The allowance amount
-  /// @param expiration The expiration timestamp for the approval
-  function approvePermit2Token(address token, uint160 amount, uint48 expiration) external onlyOwner {
+  /// @inheritdoc IAegisDFF
+  function approvePermit2Token(address token, uint160 amount, uint48 expiration) external override onlyOwner {
     IERC20(token).approve(address(PERMIT2), type(uint256).max);
     PERMIT2.approve(token, address(this), amount, expiration);
   }
 
-  /// @notice Whitelists or removes a Spot hook (owner only)
-  /// @param hook The hook address
-  /// @param allowed Whether to allow this hook
-  function setSpotHook(address hook, bool allowed) external onlyOwner {
+  /// @inheritdoc IAegisDFF
+  function setSpotHook(address hook, bool allowed) external override onlyOwner {
     if (hook == address(0)) revert InvalidHook();
     AegisDFFStorage.Layout storage stor = _layout();
     if (allowed) {
@@ -287,10 +186,17 @@ contract AegisDFF is ERC4626, Ownable2Step, IAegisErrors, IERC721Receiver, Reent
     }
   }
 
-  /// @notice Whitelists or removes an Engine hook with its associated engine (owner only)
-  /// @param hook The hook address
-  /// @param allowed Whether to allow this hook
-  function setEngineHook(address hook, bool allowed) external onlyOwner {
+    /// @inheritdoc IAegisDFF
+  function setRebalanceTwapGuard(uint32 newTwapPeriod, uint256 newMaxTicks) external override onlyOwner {
+    if (newTwapPeriod > 1200) revert InvalidTwapPeriod();
+    if (newMaxTicks > 200) revert InvalidTickDeviation();
+    AegisDFFStorage.Layout storage stor = _layout();
+    stor.twapPeriod = newTwapPeriod;
+    stor.twapMaxTicks = newMaxTicks;
+  }
+
+  /// @inheritdoc IAegisDFF
+  function setEngineHook(address hook, bool allowed) external override onlyOwner {
     if (hook == address(0)) revert InvalidHook();
     AegisDFFStorage.Layout storage stor = _layout();
     if (!allowed) {
@@ -303,13 +209,13 @@ contract AegisDFF is ERC4626, Ownable2Step, IAegisErrors, IERC721Receiver, Reent
 
     stor.hookConfigs[hook] =
       AegisDFFStorage.HookConfig({ allowed: true, variant: AegisTypes.HookVariant.Engine, engine: engineAddr });
+    
+    // The vault must allow the router to burn its engine shares during redemptions
+    IAegisEngine(engineAddr).setOperator(address(AEGIS_ROUTER), true);
   }
 
-  /// @notice Configures the TWAP-based price validation guard parameters for redeem/withdraw (owner only)
-  /// @param newTwapPeriod Primary time window in seconds for TWAP calculation (max 1200s)
-  /// @param newAuxTwapPeriod Auxiliary time window in seconds for TWAP calculation (max 1200s)
-  /// @param newMaxTicks Maximum allowed tick deviation between spot and both TWAPs (max 200)
-  function setRedeemTwapGuard(uint32 newTwapPeriod, uint32 newAuxTwapPeriod, uint256 newMaxTicks) external onlyOwner {
+  /// @inheritdoc IAegisDFF
+  function setRedeemTwapGuard(uint32 newTwapPeriod, uint32 newAuxTwapPeriod, uint256 newMaxTicks) external override onlyOwner {
     if (newTwapPeriod > 1200) revert InvalidTwapPeriod();
     if (newAuxTwapPeriod > 1200) revert InvalidTwapPeriod();
     if (newMaxTicks > 200) revert InvalidTickDeviation();
@@ -321,11 +227,8 @@ contract AegisDFF is ERC4626, Ownable2Step, IAegisErrors, IERC721Receiver, Reent
 
   // ---------- Pool registry ----------
 
-  /// @notice Registers a new Uniswap V4 pool for the vault to manage (owner only)
-  /// @param key The PoolKey defining the pool parameters
-  /// @return pid The computed pool ID
-  /// @return idx The index in the active pools array
-  function addPool(PoolKey calldata key) external onlyOwner returns (PoolId pid, uint8 idx) {
+  /// @inheritdoc IAegisDFF
+  function addPool(PoolKey calldata key) external override onlyOwner returns (PoolId pid, uint8 idx) {
     AegisDFFStorage.Layout storage stor = _layout();
     if (stor.poolCount >= MAX_POOLS) revert MaxPoolsExceeded();
 
@@ -353,7 +256,6 @@ contract AegisDFF is ERC4626, Ownable2Step, IAegisErrors, IERC721Receiver, Reent
       key: key,
       posBase: AegisTypes.PositionInfo({ tokenId: 0 }),
       posLimit: AegisTypes.PositionInfo({ tokenId: 0 }),
-      alignedTick: 0,
       engine: config.engine
     });
 
@@ -370,15 +272,14 @@ contract AegisDFF is ERC4626, Ownable2Step, IAegisErrors, IERC721Receiver, Reent
     emit PoolAdded(pid, idx, key);
   }
 
-  /// @notice Removes a pool from vault management, withdrawing all liquidity (owner only)
-  /// @param pid The pool ID to remove
-  function removePool(PoolId pid) external onlyOwner {
+  /// @inheritdoc IAegisDFF
+  function removePool(PoolId pid) external override onlyOwner {
     uint8 idx = _removePool(_layout(), pid, address(this));
     emit PoolRemoved(pid, idx);
   }
 
-  /// @notice Returns arrays of all active pool IDs and their corresponding PoolKeys
-  function listActivePools() external view returns (PoolId[] memory ids, PoolKey[] memory keys) {
+  /// @inheritdoc IAegisDFF
+  function listActivePools() external view override returns (PoolId[] memory ids, PoolKey[] memory keys) {
     AegisDFFStorage.Layout storage stor = _layout();
     uint8 n = stor.poolCount;
     ids = new PoolId[](n);
@@ -390,13 +291,11 @@ contract AegisDFF is ERC4626, Ownable2Step, IAegisErrors, IERC721Receiver, Reent
     }
   }
 
-  /// @notice Returns the base and limit position information for a specific pool
-  /// @param pid The pool ID to query
-  /// @return base The base position information (typically full range)
-  /// @return limit The limit position information (typically tail/concentrated range)
+  /// @inheritdoc IAegisDFF
   function getPoolPositions(PoolId pid)
     external
     view
+    override
     returns (AegisTypes.PositionInfo memory base, AegisTypes.PositionInfo memory limit)
   {
     AegisDFFStorage.Layout storage stor = _layout();
@@ -407,12 +306,10 @@ contract AegisDFF is ERC4626, Ownable2Step, IAegisErrors, IERC721Receiver, Reent
 
   // ---------- Liquidity management ----------
 
-  /// @notice Seeds a pool by minting a limit position from closest tick on AG side to infinity
-  /// @param pid The pool ID to seed
-  /// @param agAmount The amount of AG tokens to deploy
-  /// @return tokenId The minted NFT tokenId stored in limitTokenId
+  /// @inheritdoc IAegisDFF
   function seedPool(PoolId pid, uint256 agAmount)
     external
+    override
     onlyOwner
     returns (uint256 tokenId)
   {
@@ -479,10 +376,8 @@ contract AegisDFF is ERC4626, Ownable2Step, IAegisErrors, IERC721Receiver, Reent
     emit PoolSeeded(pid, agAmount, liquidity, tickLower, tickUpper, bytes32(tokenId));
   }
 
-  /// @notice Seeds a pool by transferring an existing position NFT into the vault
-  /// @param pid The pool ID to seed
-  /// @param tokenId The Uniswap v4 position NFT to transfer (user must approve vault first)
-  function seedPoolFromPosition(PoolId pid, uint256 tokenId) external onlyOwner {
+  /// @inheritdoc IAegisDFF
+  function seedPoolFromPosition(PoolId pid, uint256 tokenId) external override onlyOwner {
     AegisDFFStorage.Layout storage stor = _layout();
     AegisTypes.PoolSlot storage slot = stor.pools[pid];
     if (!slot.used) revert UnknownPool();
@@ -511,12 +406,13 @@ contract AegisDFF is ERC4626, Ownable2Step, IAegisErrors, IERC721Receiver, Reent
     emit PoolSeededFromNft(pid, tokenId, 0, 0, liquidity, 0, 0);
   }
 
-  /// @notice Rebalances a pool to full range with optional tail position (owner only)
-  /// @dev Closes existing positions and deploys new full range + limit positions
-  /// @param pid The pool ID to rebalance
-  /// @return baseLiquidity Liquidity in the new base position
-  /// @return limitLiquidity Liquidity in the new limit position (if any)
-  function rebalanceFullRange(PoolId pid) external onlyOwner returns (uint128 baseLiquidity, uint128 limitLiquidity) {
+  /// @inheritdoc IAegisDFF
+  function rebalanceFullRange(PoolId pid)
+    external
+    override
+    onlyOwner
+    returns (uint128 baseLiquidity, uint128 limitLiquidity)
+  {
     if (block.timestamp < REBALANCE_START) revert RebalanceNotStarted();
     
     AegisDFFStorage.Layout storage stor = _layout();
@@ -530,7 +426,6 @@ contract AegisDFF is ERC4626, Ownable2Step, IAegisErrors, IERC721Receiver, Reent
       PERMIT2,
       AEGIS_ROUTER,
       asset(),
-      slot,
       pid,
       0, // baseLower (0 = full range)
       0, // baseUpper (0 = full range)
@@ -541,15 +436,10 @@ contract AegisDFF is ERC4626, Ownable2Step, IAegisErrors, IERC721Receiver, Reent
     emit Rebalanced(pid, baseLiquidity, limitLiquidity);
   }
 
-  /// @notice Rebalances a pool to arbitrary range with optional tail position (owner only)
-  /// @dev Closes existing positions and deploys new custom range + limit positions
-  /// @param pid The pool ID to rebalance
-  /// @param baseLower Lower tick for base position
-  /// @param baseUpper Upper tick for base position
-  /// @return baseLiquidity Liquidity in the new base position
-  /// @return limitLiquidity Liquidity in the new limit position (if any)
-  function rebalanceArbitraryRange(PoolId pid, int24 baseLower, int24 baseUpper)
+  /// @inheritdoc IAegisDFF
+  function rebalanceArbitraryRange(PoolId pid, int24 baseLower, int24 baseUpper, int24 limitLower, int24 limitUpper)
     external
+    override
     onlyOwner
     returns (uint128 baseLiquidity, uint128 limitLiquidity)
   {
@@ -569,22 +459,23 @@ contract AegisDFF is ERC4626, Ownable2Step, IAegisErrors, IERC721Receiver, Reent
       PERMIT2,
       AEGIS_ROUTER,
       asset(),
-      slot,
       pid,
       baseLower,
       baseUpper,
-      0, // limitLower (0 = auto-calculate tail)
-      0  // limitUpper (0 = auto-calculate tail)
+      limitLower,
+      limitUpper
     );
     
     emit Rebalanced(pid, baseLiquidity, limitLiquidity);
   }
 
-  /// @notice Collects accrued fees for the stored base and/or limit positions in a pool (owner only)
-  /// @param pid Pool ID to collect from
-  /// @return amountToken0 Total token0 fees realized and sent to the vault
-  /// @return amountToken1 Total token1 fees realized and sent to the vault
-  function collectFees(PoolId pid) external onlyOwner returns (uint256 amountToken0, uint256 amountToken1) {
+  /// @inheritdoc IAegisDFF
+  function collectFees(PoolId pid)
+    external
+    override
+    onlyOwner
+    returns (uint256 amountToken0, uint256 amountToken1)
+  {
     AegisDFFStorage.Layout storage stor = _layout();
     AegisTypes.PoolSlot storage slot = stor.pools[pid];
     if (!slot.used) revert UnknownPool();
@@ -613,14 +504,10 @@ contract AegisDFF is ERC4626, Ownable2Step, IAegisErrors, IERC721Receiver, Reent
 
   // ---------- Migration ----------
 
-  /// @notice Migrates liquidity from a DFM pool to an Engine pool (owner only)
-  /// @dev Closes DFM positions, removes DFM pool, adds Engine pool, and deploys liquidity
-  /// @param dfmPid The source DFM pool ID to migrate from
-  /// @param engineKey The PoolKey for the new Engine pool
-  /// @return baseLiquidity The amount of base liquidity created in engine (shares for full range)
-  /// @return limitLiquidity The amount of tail liquidity created
+  /// @inheritdoc IAegisDFF
   function migratePoolToEngine(PoolId dfmPid, PoolKey calldata engineKey)
     external
+    override
     onlyOwner
     returns (uint128 baseLiquidity, uint128 limitLiquidity)
   {
@@ -652,6 +539,9 @@ contract AegisDFF is ERC4626, Ownable2Step, IAegisErrors, IERC721Receiver, Reent
     bool agIsToken0 = dfmCurrency0 == agToken;
     address otherToken = agIsToken0 ? dfmCurrency1 : dfmCurrency0;
     
+    // Enforce TWAP guard on source pool before migration
+    AegisDFFTwapGuard.enforceRebalanceTwapGuard(POOL_MANAGER, stor, dfmPid, dfmSlot);
+
     // Snapshot balances before migration (for event reporting)
     uint256 agBefore = IERC20(agToken).balanceOf(address(this));
     uint256 otherBefore = IERC20(otherToken).balanceOf(address(this));
@@ -661,8 +551,8 @@ contract AegisDFF is ERC4626, Ownable2Step, IAegisErrors, IERC721Receiver, Reent
     uint256 limitTokenId = dfmSlot.posLimit.tokenId;
     
     // Clear DFM slot positions before removing pool
-    dfmSlot.posBase.tokenId = 0;
-    dfmSlot.posLimit.tokenId = 0;
+      dfmSlot.posBase.tokenId = 0;
+      dfmSlot.posLimit.tokenId = 0;
     
     // Remove DFM pool from vault
     uint8 dfmIdx = _removePool(stor, dfmPid, address(this));
@@ -683,10 +573,14 @@ contract AegisDFF is ERC4626, Ownable2Step, IAegisErrors, IERC721Receiver, Reent
       key: engineKey,
       posBase: AegisTypes.PositionInfo({ tokenId: baseTokenId }),
       posLimit: AegisTypes.PositionInfo({ tokenId: limitTokenId }),
-      alignedTick: 0,
       engine: engineConfig.engine
     });
     
+    AegisTypes.PoolSlot storage engineSlot = stor.pools[enginePid];
+
+    // Enforce TWAP guard on destination pool before redeployment
+    AegisDFFTwapGuard.enforceRebalanceTwapGuard(POOL_MANAGER, stor, enginePid, engineSlot);
+
     // Approve both tokens to Permit2 first, then grant Permit2 allowances for PositionManager and AegisRouter
     IERC20(engineCurrency0).approve(address(PERMIT2), type(uint256).max);
     IERC20(engineCurrency1).approve(address(PERMIT2), type(uint256).max);
@@ -697,14 +591,12 @@ contract AegisDFF is ERC4626, Ownable2Step, IAegisErrors, IERC721Receiver, Reent
     
     // Deploy to engine pool (full range + tail)
     // rebalanceVault will pull the transferred DFM positions and redeploy to engine
-    AegisTypes.PoolSlot storage engineSlot = stor.pools[enginePid];
     (baseLiquidity, limitLiquidity) = AegisDFFPositionLib.rebalanceVault(
       POOL_MANAGER,
       POSITION_MANAGER,
       PERMIT2,
       AEGIS_ROUTER,
       agToken,
-      engineSlot,
       enginePid,
       0, // baseLower (0 = full range)
       0, // baseUpper (0 = full range)
@@ -725,45 +617,37 @@ contract AegisDFF is ERC4626, Ownable2Step, IAegisErrors, IERC721Receiver, Reent
     emit PoolMigrated(dfmPid, enginePid, agRecovered, otherRecovered, baseLiquidity, limitLiquidity);
   }
 
-  /// @notice Closes all base and limit positions for a pool without redeploying (owner only)
-  /// @param pid Pool ID to dismantle
-  function dismantlePositions(PoolId pid) external onlyOwner {
+  /// @inheritdoc IAegisDFF
+  function dismantlePositions(PoolId pid) external override onlyOwner {
     AegisDFFStorage.Layout storage stor = _layout();
     AegisTypes.PoolSlot storage slot = stor.pools[pid];
     if (!slot.used) revert UnknownPool();
 
     // Pull base position if exists
     if (slot.posBase.tokenId != 0) {
-      AegisDFFPositionLib.pullPosition(POSITION_MANAGER, slot, slot.posBase.tokenId);
+      AegisDFFPositionLib.pullPosition(POSITION_MANAGER, pid, slot.posBase.tokenId);
       slot.posBase.tokenId = 0;
     }
 
     // Pull limit position if exists
     if (slot.posLimit.tokenId != 0) {
-      AegisDFFPositionLib.pullPosition(POSITION_MANAGER, slot, slot.posLimit.tokenId);
+      AegisDFFPositionLib.pullPosition(POSITION_MANAGER, pid, slot.posLimit.tokenId);
       slot.posLimit.tokenId = 0;
     }
   }
 
   // ---------- Redemption ----------
 
-  /// @notice Redeems shares by burning proportional liquidity from all positions (CHARGES 2.5% FEE)
-  /// @dev Does not convert pool tokens to AG, returns proportional amounts of all tokens
-  /// @dev FEE STRUCTURE:
-  ///      - 2.5% fee is deducted from all token distributions (idle balances and withdrawn liquidity)
-  ///      - Fee compensates remaining vault holders for gas costs and liquidity fragmentation
-  ///      - Fee is retained in the vault, increasing value for remaining shareholders
-  ///      - Users receive 97.5% of their proportional share (multiplied by 975/1000)
-  ///      - To avoid this fee, use standard redeem() which converts all tokens to AG (no fee)
-  /// @param shares Number of vault shares to burn
-  /// @param receiver Address to receive the tokens (will receive AG + all other pool tokens)
-  /// @param owner Address that owns the shares
-  /// @return idleAgClaimed Amount of idle AG tokens claimed (after 2.5% fee deduction)
+  /// @inheritdoc IAegisDFF
   function redeemFromPositions(uint256 shares, address receiver, address owner)
     external
+    override
     nonReentrant
-    returns (uint256 idleAgClaimed)
+    returns (address[] memory tokens, uint256[] memory amounts)
   {
+    // Enforce TWAP guard to prevent price manipulation
+    AegisDFFTwapGuard.enforceRedeemTwapGuard(POOL_MANAGER, _layout());
+    
     if (receiver == address(0)) revert InvalidReceiver();
     if (shares == 0) revert ZeroShares();
     if (msg.sender != owner) {
@@ -771,94 +655,161 @@ contract AegisDFF is ERC4626, Ownable2Step, IAegisErrors, IERC721Receiver, Reent
     }
 
     uint256 supply = totalSupply();
-    AegisDFFRedeemLibV2.RedeemContext memory ctx = _buildRedeemContextV2(receiver, owner, shares, supply);
-    idleAgClaimed = AegisDFFRedeemLibV2.redeemFromPositions(ctx);
+    uint256 netBps = MAX_BPS - POSITIONS_FEE_BPS;
+    AegisDFFRedeemLib.RedeemContext memory ctx = _buildRedeemContextV2(receiver, owner, shares, supply, netBps);
+    (tokens, amounts) = AegisDFFRedeemLib.redeemFromPositions(ctx);
     _burn(ctx.owner, ctx.shares);
+  }
 
-    if (idleAgClaimed > 0) {
-      IERC20(ctx.agToken).safeTransfer(ctx.receiver, idleAgClaimed);
+  /// @inheritdoc IAegisDFF
+  function redeemFromPositions(uint256 shares, address receiver, address owner, uint256[] calldata minAmountsOut)
+    external
+    override
+    nonReentrant
+    returns (address[] memory tokens, uint256[] memory amounts)
+  {
+    // No TWAP guard - user provides own slippage protection via minAmountsOut
+    if (receiver == address(0)) revert InvalidReceiver();
+    if (shares == 0) revert ZeroShares();
+    if (msg.sender != owner) {
+      _spendAllowance(owner, msg.sender, shares);
     }
+
+    uint256 supply = totalSupply();
+    uint256 netBps = MAX_BPS - POSITIONS_FEE_BPS;
+    AegisDFFRedeemLib.RedeemContext memory ctx = _buildRedeemContextV2(receiver, owner, shares, supply, netBps);
+    (tokens, amounts) = AegisDFFRedeemLib.redeemFromPositions(ctx);
+    
+    // Verify slippage protection
+    if (minAmountsOut.length > 0 && tokens.length != minAmountsOut.length) {
+      revert InsufficientOutput();
+    }
+    for (uint256 i = 0; i < minAmountsOut.length; i++) {
+      if (amounts[i] < minAmountsOut[i]) {
+        revert InsufficientOutput();
+      }
+    }
+    
+    _burn(ctx.owner, ctx.shares);
   }
 
-  /// @notice Standard ERC4626 deposit - DISABLED
-  /// @dev This function is permanently disabled
-  /// @param assets Amount of assets to deposit
-  /// @param receiver Address to receive the vault shares
-  /// @return shares Number of vault shares minted
-  function deposit(uint256 assets, address receiver) public override returns (uint256 shares) {
+  /// @inheritdoc IAegisDFF
+  function deposit(uint256 assets, address receiver)
+    public
+    override(ERC4626, IAegisDFF)
+    returns (uint256 shares)
+  {
     revert FunctionDisabled();
   }
 
-  /// @notice Standard ERC4626 mint - DISABLED
-  /// @dev This function is permanently disabled
-  /// @param shares Number of shares to mint
-  /// @param receiver Address to receive the vault shares
-  /// @return assets Amount of assets deposited
-  function mint(uint256 shares, address receiver) public override returns (uint256 assets) {
+  /// @inheritdoc IAegisDFF
+  function mint(uint256 shares, address receiver)
+    public
+    override(ERC4626, IAegisDFF)
+    returns (uint256 assets)
+  {
     revert FunctionDisabled();
   }
 
-  /// @notice Standard ERC4626 redeem - burns shares and returns AG tokens (NO FEE)
-  /// @dev Converts all withdrawn tokens to AG before returning
-  /// @dev NO FEE: Unlike redeemFromPositions(), this method does NOT charge a 2.5% fee
-  ///      - All withdrawn non-AG tokens are swapped to AG at current pool prices
-  ///      - User receives 100% of their proportional share in AG tokens
-  ///      - Recommended for most users to avoid the 2.5% fee on redeemFromPositions()
-  /// @param shares Number of vault shares to burn
-  /// @param receiver Address to receive the AG tokens
-  /// @param owner Address that owns the shares
-  /// @return assets Amount of AG tokens returned (no fee deduction)
+  /// @inheritdoc IAegisDFF
   function redeem(uint256 shares, address receiver, address owner)
     public
-    override(ERC4626)
+    override(ERC4626, IAegisDFF)
     nonReentrant
     returns (uint256 assets)
   {
     // Enforce TWAP guard to prevent price manipulation
-    _enforceRedeemTwapGuard();
+    AegisDFFTwapGuard.enforceRedeemTwapGuard(POOL_MANAGER, _layout());
     
     assets = _redeemToAg(shares, receiver, owner);
   }
 
-  /// @notice Redeem with minimum output guarantee - NO TWAP protection
-  /// @dev Overloaded function that uses minAmountOut instead of TWAP guard
-  /// @param shares Number of vault shares to burn
-  /// @param receiver Address to receive the AG tokens
-  /// @param owner Address that owns the shares
-  /// @param minAmountOut Minimum amount of AG tokens that must be received
-  /// @return assets Amount of AG tokens returned
+  /// @inheritdoc IAegisDFF
   function redeem(uint256 shares, address receiver, address owner, uint256 minAmountOut)
     external
+    override
     nonReentrant
     returns (uint256 assets)
   {
+    // No TWAP guard - user provides own slippage protection via minAmountOut
     assets = _redeemToAg(shares, receiver, owner);
     if (assets < minAmountOut) revert InsufficientOutput();
   }
 
-  /// @notice Calculates the total value of vault assets in AG token terms
-  /// @dev Includes idle AG balance plus the AG-denominated value of all pool positions
-  /// @return Total assets in AG tokens
-  function totalAssets() public view override returns (uint256) {
-    return _computeTotalAssets(asset());
+  /// @inheritdoc IAegisDFF
+  function redeemToOther(uint256 shares, address receiver, address owner, address targetToken)
+    external
+    override
+    nonReentrant
+    returns (uint256 outputAmount)
+  {
+    // Enforce TWAP guard to prevent price manipulation
+    AegisDFFTwapGuard.enforceRedeemTwapGuard(POOL_MANAGER, _layout());
+    
+    if (receiver == address(0)) revert InvalidReceiver();
+    if (shares == 0) revert ZeroShares();
+    if (msg.sender != owner) {
+      _spendAllowance(owner, msg.sender, shares);
+    }
+
+    uint256 supply = totalSupply();
+    uint256 netBps = MAX_BPS - OTHER_FEE_BPS;
+    AegisDFFRedeemLib.RedeemContext memory ctx = _buildRedeemContextV2(receiver, owner, shares, supply, netBps);
+    outputAmount = AegisDFFRedeemLib.redeemToOther(ctx, targetToken);
+    _burn(ctx.owner, ctx.shares);
+
+    if (outputAmount > 0) {
+      IERC20(targetToken).safeTransfer(ctx.receiver, outputAmount);
+    }
   }
 
-  /// @notice Standard ERC4626 withdraw - burns shares for a specific AG amount
-  /// @dev Withdrawals are capped at 1% of vault per transaction for better accuracy and gas efficiency
-  /// @param assets Amount of AG tokens to withdraw
-  /// @param receiver Address to receive the AG tokens
-  /// @param owner Address that owns the shares
-  /// @return shares Total number of vault shares burned
+  /// @inheritdoc IAegisDFF
+  function redeemToOther(uint256 shares, address receiver, address owner, address targetToken, uint256 minAmountOut)
+    external
+    override
+    nonReentrant
+    returns (uint256 outputAmount)
+  {
+    // No TWAP guard - user provides own slippage protection via minAmountOut
+    if (receiver == address(0)) revert InvalidReceiver();
+    if (shares == 0) revert ZeroShares();
+    if (msg.sender != owner) {
+      _spendAllowance(owner, msg.sender, shares);
+    }
+
+    uint256 supply = totalSupply();
+    uint256 netBps = MAX_BPS - OTHER_FEE_BPS;
+    AegisDFFRedeemLib.RedeemContext memory ctx = _buildRedeemContextV2(receiver, owner, shares, supply, netBps);
+    outputAmount = AegisDFFRedeemLib.redeemToOther(ctx, targetToken);
+    
+    // Verify slippage protection
+    if (outputAmount < minAmountOut) {
+      revert InsufficientOutput();
+    }
+    
+    _burn(ctx.owner, ctx.shares);
+
+    if (outputAmount > 0) {
+      IERC20(targetToken).safeTransfer(ctx.receiver, outputAmount);
+    }
+  }
+
+  /// @inheritdoc IAegisDFF
+  function totalAssets() public view override(ERC4626, IAegisDFF) returns (uint256) {
+    return AegisDFFAssetLib.computeTotalAssets(asset(), POOL_MANAGER, POSITION_MANAGER);
+  }
+
+  /// @inheritdoc IAegisDFF
   function withdraw(uint256 assets, address receiver, address owner)
     public
-    override(ERC4626)
+    override(ERC4626, IAegisDFF)
     nonReentrant
     returns (uint256 shares)
   {
     if (assets == 0) revert ZeroAssets();
 
     // Enforce TWAP guard to prevent price manipulation
-    _enforceRedeemTwapGuard();
+    AegisDFFTwapGuard.enforceRedeemTwapGuard(POOL_MANAGER, _layout());
 
     // Calculate shares proportionally to total assets
     uint256 supply = totalSupply();
@@ -882,7 +833,6 @@ contract AegisDFF is ERC4626, Ownable2Step, IAegisErrors, IERC721Receiver, Reent
 
   // ---------- Internal helpers ----------
 
-  /// @dev Internal redemption logic that converts all withdrawn tokens to AG before returning
   function _redeemToAg(uint256 shares, address receiver, address owner) internal returns (uint256 assets) {
     if (receiver == address(0)) revert InvalidReceiver();
     if (shares == 0) revert ZeroShares();
@@ -895,13 +845,11 @@ contract AegisDFF is ERC4626, Ownable2Step, IAegisErrors, IERC721Receiver, Reent
     if (supply == 0) revert NoSharesOutstanding();
     if (shares > supply) revert RedeemExceedsSupply();
 
-    AegisDFFRedeemLibV2.RedeemContext memory ctx = _buildRedeemContextV2(receiver, owner, shares, supply);
+    uint256 netBps = MAX_BPS;
+    AegisDFFRedeemLib.RedeemContext memory ctx = _buildRedeemContextV2(receiver, owner, shares, supply, netBps);
 
-    uint256 agBalanceBefore = IERC20(agToken).balanceOf(address(this));
-    uint256 agFromPools = AegisDFFRedeemLibV2.redeemToAsset(ctx);
-    uint256 idleAgShare = Math.mulDiv(agBalanceBefore, shares, supply);
-
-    assets = agFromPools + idleAgShare;
+    uint256 agFromPools = AegisDFFRedeemLib.redeemToAsset(ctx);
+    assets = agFromPools;
 
     _burn(owner, shares);
 
@@ -938,11 +886,10 @@ contract AegisDFF is ERC4626, Ownable2Step, IAegisErrors, IERC721Receiver, Reent
     return IERC721Receiver.onERC721Received.selector;
   }
 
-  /// @dev Constructs a redemption context with all necessary parameters for the redeem libraries
-  function _buildRedeemContextV2(address receiver, address owner, uint256 shares, uint256 supply)
+  function _buildRedeemContextV2(address receiver, address owner, uint256 shares, uint256 supply, uint256 netBps)
     internal
     view
-    returns (AegisDFFRedeemLibV2.RedeemContext memory ctx)
+    returns (AegisDFFRedeemLib.RedeemContext memory ctx)
   {
     ctx.agToken = asset();
     ctx.supply = supply;
@@ -950,15 +897,11 @@ contract AegisDFF is ERC4626, Ownable2Step, IAegisErrors, IERC721Receiver, Reent
     ctx.owner = owner;
     ctx.shares = shares;
     ctx.positionManager = POSITION_MANAGER;
-    ctx.poolManager = poolManager();
-  }
-
-  /// @dev Extracts the pool ID from encoded unlock callback data based on the action type
-  /// @dev Constructs an engine context with current vault state for engine operations
-  function _engineContext() private view returns (AegisDFFEngineLib.EngineContext memory ctx) {
-    ctx.poolManager = poolManager();
-    ctx.asset = asset();
-    ctx.vault = address(this);
+    ctx.poolManager = POOL_MANAGER;
+    ctx.aegisRouter = AEGIS_ROUTER;
+    ctx.universalRouter = UNIVERSAL_ROUTER;
+    ctx.permit2 = PERMIT2;
+    ctx.netBps = netBps;
   }
 
   function _removePool(AegisDFFStorage.Layout storage stor, PoolId pid, address vault)
@@ -974,7 +917,7 @@ contract AegisDFF is ERC4626, Ownable2Step, IAegisErrors, IERC721Receiver, Reent
     
     // Engine variants also need to verify that the vault no longer owns engine shares.
     if (slot.variant == AegisTypes.HookVariant.Engine) {
-      (uint256 shareBalance,) = AegisDFFEngineLib.shareInfo(slot, pid, vault);
+      (uint256 shareBalance,) = AegisDFFAssetLib.engineShareInfo(slot, pid, vault);
       if (shareBalance != 0) revert ActivePositions();
     }
 
@@ -994,158 +937,8 @@ contract AegisDFF is ERC4626, Ownable2Step, IAegisErrors, IERC721Receiver, Reent
     delete stor.pools[pid];
   }
 
-  struct AssetCalcContext {
-    address agToken;
-    address[] countedTokens;
-    uint256[] numerators;
-    uint256[] denominators;
-    uint8 counted;
-    uint256 agTotal;
-  }
-
-  function _computeTotalAssets(address agToken) private view returns (uint256) {
-    AegisDFFStorage.Layout storage stor = _layout();
-    uint8 n = stor.poolCount;
-
-    uint256 agTotal = IERC20(agToken).balanceOf(address(this));
-    if (n == 0 || address(POOL_MANAGER) == address(0)) {
-      return agTotal;
-    }
-
-    AssetCalcContext memory ctx = AssetCalcContext({
-      agToken: agToken,
-      countedTokens: new address[](n),
-      numerators: new uint256[](n),
-      denominators: new uint256[](n),
-      counted: 0,
-      agTotal: 0
-    });
-
-    AegisDFFEngineLib.EngineContext memory engineCtx = _engineContext();
-    for (uint8 i = 0; i < n; ++i) {
-      _processPoolAssets(stor, POOL_MANAGER, i, ctx, engineCtx);
-    }
-
-    ctx.agTotal += _calculateIdleTokenValues(ctx.countedTokens, ctx.numerators, ctx.denominators, ctx.counted);
-    return agTotal + ctx.agTotal;
-  }
-
-  function _processPoolAssets(
-    AegisDFFStorage.Layout storage stor,
-    IPoolManager manager,
-    uint8 index,
-    AssetCalcContext memory ctx,
-    AegisDFFEngineLib.EngineContext memory engineCtx
-  ) private view {
-    PoolId pid = stor.poolIds[index];
-    AegisTypes.PoolSlot storage slot = stor.pools[pid];
-    if (!slot.used) return;
-
-    (uint160 sqrtPriceX96,,,) = StateLibrary.getSlot0(manager, pid);
-    if (sqrtPriceX96 == 0) return;
-
-    uint256 priceX192 = uint256(sqrtPriceX96) * uint256(sqrtPriceX96);
-    bool agIsToken0 = Currency.unwrap(slot.key.currency0) == ctx.agToken;
-
-    ctx.agTotal += _positionAgValue(slot.posBase, sqrtPriceX96, priceX192, agIsToken0, POSITION_MANAGER);
-    ctx.agTotal += _positionAgValue(slot.posLimit, sqrtPriceX96, priceX192, agIsToken0, POSITION_MANAGER);
-
-    if (slot.variant == AegisTypes.HookVariant.Engine) {
-      ctx.agTotal += AegisDFFEngineLib.assetValue(slot, pid, engineCtx, sqrtPriceX96, priceX192, agIsToken0);
-    }
-
-    _recordTokenPricing(slot, ctx, agIsToken0, priceX192);
-  }
-
-  function _recordTokenPricing(
-    AegisTypes.PoolSlot storage slot,
-    AssetCalcContext memory ctx,
-    bool agIsToken0,
-    uint256 priceX192
-  ) private view {
-    address nonAgToken = agIsToken0 ? Currency.unwrap(slot.key.currency1) : Currency.unwrap(slot.key.currency0);
-    if (priceX192 == 0 || _tokenSeen(ctx.countedTokens, ctx.counted, nonAgToken)) {
-      return;
-    }
-
-    ctx.countedTokens[ctx.counted] = nonAgToken;
-    if (agIsToken0) {
-      ctx.numerators[ctx.counted] = uint256(1) << 192;
-      ctx.denominators[ctx.counted] = priceX192;
-    } else {
-      ctx.numerators[ctx.counted] = priceX192;
-      ctx.denominators[ctx.counted] = uint256(1) << 192;
-    }
-    ctx.counted++;
-  }
-
-  function _calculateIdleTokenValues(
-    address[] memory countedTokens,
-    uint256[] memory numerators,
-    uint256[] memory denominators,
-    uint8 counted
-  ) private view returns (uint256 agTotal) {
-    for (uint8 j = 0; j < counted; ++j) {
-      uint256 balance = IERC20(countedTokens[j]).balanceOf(address(this));
-      if (balance == 0) continue;
-      agTotal += FullMath.mulDiv(balance, numerators[j], denominators[j]);
-    }
-  }
-
-  function _positionAgValue(
-    AegisTypes.PositionInfo memory pos,
-    uint160 sqrtPriceX96,
-    uint256 priceX192,
-    bool agIsToken0,
-    IPositionManager pm
-  ) private view returns (uint256) {
-    if (pos.tokenId == 0) return 0;
-    
-    // Get position info from PositionManager
-    uint128 liquidity = pm.getPositionLiquidity(pos.tokenId);
-    if (liquidity == 0) return 0;
-    
-    (, PositionInfo posInfo) = pm.getPoolAndPositionInfo(pos.tokenId);
-    int24 tickLower = posInfo.tickLower();
-    int24 tickUpper = posInfo.tickUpper();
-    
-    uint160 sqrtLower = TickMath.getSqrtPriceAtTick(tickLower);
-    uint160 sqrtUpper = TickMath.getSqrtPriceAtTick(tickUpper);
-    (uint256 amount0, uint256 amount1) =
-      LiquidityAmounts.getAmountsForLiquidity(sqrtPriceX96, sqrtLower, sqrtUpper, liquidity);
-    return _tokenPairToAg(amount0, amount1, priceX192, agIsToken0);
-  }
-
-  function _tokenPairToAg(uint256 amount0, uint256 amount1, uint256 priceX192, bool agIsToken0)
-    private
-    pure
-    returns (uint256)
-  {
-    if (amount0 == 0 && amount1 == 0) return 0;
-    uint256 q192 = uint256(1) << 192;
-    if (agIsToken0) {
-      uint256 agFromToken1 = amount1 == 0 ? 0 : FullMath.mulDiv(amount1, q192, priceX192);
-      return amount0 + agFromToken1;
-    }
-    uint256 agFromToken0 = amount0 == 0 ? 0 : FullMath.mulDiv(amount0, priceX192, q192);
-    return amount1 + agFromToken0;
-  }
-
-  function _tokenSeen(address[] memory tokens, uint256 length, address token) private pure returns (bool) {
-    for (uint256 i = 0; i < length; ++i) {
-      if (tokens[i] == token) return true;
-    }
-    return false;
-  }
-
-  /// @dev Returns the storage layout pointer for accessing vault state
   function _layout() private pure returns (AegisDFFStorage.Layout storage stor) {
     return AegisDFFStorage.layout();
   }
 
-  /// @dev Enforces TWAP guard for redeem/withdraw by checking all active pools
-  /// @dev Compares current tick against two TWAP timeframes to prevent manipulation
-  function _enforceRedeemTwapGuard() private view {
-    AegisDFFTwapGuard.enforceRedeemTwapGuard(POOL_MANAGER, _layout());
-  }
 }

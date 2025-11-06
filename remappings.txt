@@ -13,6 +13,10 @@ dependencies/aegis-dfm-1.0.0/:src/=dependencies/aegis-dfm-1.0.0/src/
 dependencies/aegis-dfm-1.0.0/:test/=dependencies/aegis-dfm-1.0.0/test/
 
 @solo-labs/aegis-engine/=dependencies/@solo-labs-aegis-engine-1.0.0/
+@uniswap/universal-router/=dependencies/@uniswap-universal-router-main/
+@uniswap/v2-core/=dependencies/@uniswap-v2-core-1.0.1/
+@uniswap/v3-core/=dependencies/@uniswap-v3-core-1.0.0/
+@uniswap/v3-periphery/=dependencies/@uniswap-universal-router-main/lib/v3-periphery/
 
 forge-std/=dependencies/forge-std-1.10.0/src/
 
