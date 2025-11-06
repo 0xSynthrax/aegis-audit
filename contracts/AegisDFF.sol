@@ -486,7 +486,6 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
       AegisDFFPositionLib.collectFees(POSITION_MANAGER, slot.key, slot.posLimit);
     }
 
-    // FIXME: do we need to keep track of the fees somewhere? or do we just have them permanently in idle for users to claim? i.e. no reinvesting?
     amountToken0 = currency0.balanceOfSelf() - balance0Before;
     amountToken1 = currency1.balanceOfSelf() - balance1Before;
 
@@ -619,29 +618,6 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
   // ---------- Redemption ----------
 
   /// @inheritdoc IAegisDFF
-  function redeemFromPositions(uint256 shares, address receiver, address owner)
-    external
-    override
-    nonReentrant
-    returns (address[] memory tokens, uint256[] memory amounts)
-  {
-    // Enforce TWAP guard to prevent price manipulation
-    AegisDFFTwapGuard.enforceRedeemTwapGuard(POOL_MANAGER, _layout());
-
-    if (receiver == address(0)) revert InvalidReceiver();
-    if (shares == 0) revert ZeroShares();
-    if (msg.sender != owner) {
-      _spendAllowance(owner, msg.sender, shares);
-    }
-
-    uint256 supply = totalSupply();
-    uint256 netBps = MAX_BPS - POSITIONS_FEE_BPS;
-    AegisDFFRedeemLib.RedeemContext memory ctx = _buildRedeemContextV2(receiver, owner, shares, supply, netBps);
-    (tokens, amounts) = AegisDFFRedeemLib.redeemFromPositions(ctx);
-    _burn(ctx.owner, ctx.shares);
-  }
-
-  /// @inheritdoc IAegisDFF
   function redeemFromPositions(uint256 shares, address receiver, address owner, uint256[] calldata minAmountsOut)
     external
     override
@@ -706,33 +682,6 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
     // No TWAP guard - user provides own slippage protection via minAmountOut
     assets = _redeemToAg(shares, receiver, owner);
     if (assets < minAmountOut) revert InsufficientOutput();
-  }
-
-  /// @inheritdoc IAegisDFF
-  function redeemToOther(uint256 shares, address receiver, address owner, address targetCurrency)
-    external
-    override
-    nonReentrant
-    returns (uint256 outputAmount)
-  {
-    // Enforce TWAP guard to prevent price manipulation
-    AegisDFFTwapGuard.enforceRedeemTwapGuard(POOL_MANAGER, _layout());
-
-    if (receiver == address(0)) revert InvalidReceiver();
-    if (shares == 0) revert ZeroShares();
-    if (msg.sender != owner) {
-      _spendAllowance(owner, msg.sender, shares);
-    }
-
-    uint256 supply = totalSupply();
-    uint256 netBps = MAX_BPS - OTHER_FEE_BPS;
-    AegisDFFRedeemLib.RedeemContext memory ctx = _buildRedeemContextV2(receiver, owner, shares, supply, netBps);
-    outputAmount = AegisDFFRedeemLib.redeemToOther(ctx, Currency.wrap(targetCurrency));
-    _burn(ctx.owner, ctx.shares);
-
-    if (outputAmount > 0) {
-      IERC20(targetCurrency).safeTransfer(ctx.receiver, outputAmount);
-    }
   }
 
   /// @inheritdoc IAegisDFF

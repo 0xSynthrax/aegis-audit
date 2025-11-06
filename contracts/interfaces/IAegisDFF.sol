@@ -286,22 +286,6 @@ interface IAegisDFF {
   // Redemption
   // -------------------------------------------------------------------------
 
-  /// @notice Redeems shares by burning proportional liquidity from all positions (charges 2.5% fee).
-  /// @dev FEE STRUCTURE:
-  ///      - 2.5% fee is deducted from all token distributions (idle balances and withdrawn liquidity).
-  ///      - Fee compensates remaining vault holders for gas costs and liquidity fragmentation.
-  ///      - Fee is retained in the vault, increasing value for remaining shareholders.
-  ///      - Users receive 97.5% of their proportional share (multiplied by 975/1000).
-  ///      - To avoid this fee, call `redeem` to convert everything to AG (no fee).
-  /// @param shares Vault shares to burn.
-  /// @param receiver Address receiving proportional token payouts.
-  /// @param owner Address whose shares are burned.
-  /// @return tokens Array of token addresses returned after fees.
-  /// @return amounts Array of token amounts returned after fees.
-  function redeemFromPositions(uint256 shares, address receiver, address owner)
-    external
-    returns (address[] memory tokens, uint256[] memory amounts);
-
   /// @notice Burns shares proportionally with minimum output guarantees (2.5% fee).
   /// @dev Returns proportional mix of tokens with slippage protection on total value.
   /// @param shares Vault shares to burn.
@@ -344,17 +328,6 @@ interface IAegisDFF {
   function redeem(uint256 shares, address receiver, address owner, uint256 minAmountOut)
     external
     returns (uint256 assets);
-
-  /// @notice Redeems shares and converts to a specific non-AG token (5% fee).
-  /// @dev Converts all intermediate tokens to AG and swaps through the configured router.
-  /// @param shares Vault shares to burn.
-  /// @param receiver Address receiving the target token.
-  /// @param owner Address whose shares are burned.
-  /// @param targetCurrency Token to receive instead of AG.
-  /// @return outputAmount Amount of `targetCurrency` transferred to `receiver` after fees.
-  function redeemToOther(uint256 shares, address receiver, address owner, address targetCurrency)
-    external
-    returns (uint256 outputAmount);
 
   /// @notice Redeems shares and converts to a specific non-AG token with slippage protection (5% fee).
   /// @dev Converts all intermediate tokens to AG and swaps through the configured router.
