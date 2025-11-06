@@ -253,14 +253,13 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
     pid = key.toId();
     if (stor.pools[pid].used) revert PoolAlreadyExists();
 
+    // Validate pool is initialized (which implicitly validates non-identical currencies and valid tick spacing)
+    (uint160 sqrtPriceX96,,,) = StateLibrary.getSlot0(POOL_MANAGER, pid);
+    if (sqrtPriceX96 == 0) revert PoolNotInitialized();
+
     Currency assetCurrency = Currency.wrap(asset());
     Currency currency0 = key.currency0;
     Currency currency1 = key.currency1;
-
-    // FIXME: IdenticalCurrencies and InvalidTickSpacing are unnecessary if you just validate that the pool is initialized in the V4 PoolManager
-    // Validate currencies using Currency comparisons
-    if (currency0 == currency1) revert IdenticalCurrencies();
-    if (key.tickSpacing == 0) revert InvalidTickSpacing();
     if (!(currency0 == assetCurrency) && !(currency1 == assetCurrency)) revert PoolMissingAsset();
 
     AegisDFFStorage.HookConfig memory config = stor.hookConfigs[address(key.hooks)];

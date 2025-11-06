@@ -8,8 +8,6 @@ interface IAegisErrors {
   error InvalidHook();
   error MaxPoolsExceeded();
   error PoolAlreadyExists();
-  error IdenticalCurrencies();
-  error InvalidTickSpacing();
   error PoolMissingAsset();
   error HookNotAllowed();
   error UnknownPool();
