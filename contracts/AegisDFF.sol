@@ -344,6 +344,9 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
     // Check pool is registered and has no existing positions
     if (slot.posBase != 0 || slot.posLimit != 0) revert ActivePositions();
 
+    // Enforce TWAP guard to prevent seeding at manipulated prices
+    AegisDFFTwapGuard.enforceRebalanceTwapGuard(POOL_MANAGER, stor, pid, slot);
+
     // Get current pool state
     (uint160 sqrtPriceX96, int24 tick,,) = StateLibrary.getSlot0(POOL_MANAGER, pid);
     if (sqrtPriceX96 == 0) revert PoolNotInitialized();
