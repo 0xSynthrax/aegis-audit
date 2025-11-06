@@ -21,7 +21,6 @@ import { PoolId } from "@uniswap/v4-core/src/types/PoolId.sol";
 import { PoolIdLibrary } from "@uniswap/v4-core/src/types/PoolId.sol";
 import { Currency, CurrencyLibrary } from "@uniswap/v4-core/src/types/Currency.sol";
 import { StateLibrary } from "@uniswap/v4-core/src/libraries/StateLibrary.sol";
-import { TickMath } from "@uniswap/v4-core/src/libraries/TickMath.sol";
 import { IPositionManager } from "@uniswap/v4-periphery/src/interfaces/IPositionManager.sol";
 import { PositionInfoLibrary, PositionInfo } from "@uniswap/v4-periphery/src/libraries/PositionInfoLibrary.sol";
 import { Actions } from "@uniswap/v4-periphery/src/libraries/Actions.sol";
@@ -359,19 +358,18 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
     int24 tickSpacing = slot.key.tickSpacing;
     int24 tickLower;
     int24 tickUpper;
-    int24 alignedTick = (tick / tickSpacing) * tickSpacing;
+    (int24 fullRangeLower, int24 fullRangeUpper) = AegisDFFPositionLib.getFullRangeTicks(tickSpacing);
 
-    // FIXME: there is a AegisDFFPositionLib alignTickToSpacing function that could be used here
     if (agIsToken0) {
       // AG is token0, position should be above current price
       // Start from 1 spacing above aligned tick
-      tickLower = alignedTick + tickSpacing;
-      tickUpper = TickMath.MAX_TICK - (TickMath.MAX_TICK % tickSpacing);
+      tickLower = AegisDFFPositionLib.alignTickToSpacing(tick, tickSpacing, true) + tickSpacing;
+      tickUpper = fullRangeUpper;
     } else {
       // AG is token1, position should be below current price
       // End at 1 spacing below aligned tick
-      tickLower = TickMath.MIN_TICK - (TickMath.MIN_TICK % tickSpacing);
-      tickUpper = alignedTick - tickSpacing;
+      tickLower = fullRangeLower;
+      tickUpper = AegisDFFPositionLib.alignTickToSpacing(tick, tickSpacing, false) - tickSpacing;
     }
 
     // Calculate liquidity for one-sided position
@@ -512,7 +510,8 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
     // Validate V1 pool variant
     if (v1Slot.variant != AegisTypes.HookVariant.V1) revert InvalidHookVariant();
 
-    // Validate V2 pool key is for a V2 hook
+    // Validate V2 pool key is for a V2 hook and isnt stored already
+    if (stor.pools[v2PoolKey.toId()].used) revert PoolAlreadyExists();
     AegisDFFStorage.HookConfig memory v2Config = stor.hookConfigs[address(v2PoolKey.hooks)];
     if (v2Config.variant == AegisTypes.HookVariant.None) revert HookNotAllowed();
     if (v2Config.variant != AegisTypes.HookVariant.V2) revert InvalidHookVariant();
@@ -551,9 +550,7 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
 
     // Add V2 pool to vault registry (with empty positions initially)
     PoolId v2PoolId = v2PoolKey.toId();
-
-    // FIXME: should this validation not occur earlier in this function
-    if (stor.pools[v2PoolId].used) revert PoolAlreadyExists();
+    
     if (stor.poolCount >= MAX_POOLS) revert MaxPoolsExceeded();
 
     uint8 v2Idx = stor.poolCount;
