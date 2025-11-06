@@ -10,6 +10,7 @@ import { PoolId } from "@uniswap/v4-core/src/types/PoolId.sol";
 import { IPositionManager } from "@uniswap/v4-periphery/src/interfaces/IPositionManager.sol";
 
 import { IAegisRouterV1 } from "@solo-labs/aegis-engine/contracts/interfaces/IAegisRouterV1.sol";
+import { IAegisEngine } from "@solo-labs/aegis-engine/contracts/interfaces/IAegisEngine.sol";
 
 import { IUniversalRouter } from "../interfaces/external/IUniversalRouter.sol";
 import { AegisTypes } from "../libraries/AegisTypes.sol";
@@ -101,6 +102,9 @@ interface IAegisDFF {
   /// @notice Aegis router used to execute engine operations.
   function AEGIS_ROUTER() external view returns (IAegisRouterV1);
 
+  /// @notice Aegis engine used for V2 pools.
+  function AEGIS_ENGINE() external view returns (IAegisEngine);
+
   /// @notice Universal router used for AG conversions.
   function UNIVERSAL_ROUTER() external view returns (IUniversalRouter);
 
@@ -190,6 +194,12 @@ interface IAegisDFF {
   ///      AegisRouter, and UniversalRouter to spend the token via Permit2.
   /// @param token The ERC20 token to approve.
   function approveToken(address token) external;
+
+  /// @notice Sets the Aegis Router address (owner only).
+  /// @dev Must be set before V2 hooks can be added. Can be set after deployment.
+  ///      Automatically initializes engine operator permissions if engine is available.
+  /// @param aegisRouter_ The Aegis Router contract address.
+  function setAegisRouter(IAegisRouterV1 aegisRouter_) external;
 
   /// @notice Whitelists or removes a V1 hook (owner only).
   /// @param hook Hook contract address.

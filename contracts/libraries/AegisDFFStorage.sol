@@ -10,7 +10,6 @@ library AegisDFFStorage {
 
   struct HookConfig {
     AegisTypes.HookVariant variant;
-    address engine;
   }
 
   uint8 internal constant POOL_CAP = 5;

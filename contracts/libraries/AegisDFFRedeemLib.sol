@@ -275,9 +275,9 @@ library AegisDFFRedeemLib {
 
     // Withdraw engine shares if applicable
     if (slot.variant == AegisTypes.HookVariant.V2) {
-      if (slot.engine == address(0)) revert IAegisErrors.EngineMissing();
+      address engineAddr = address(ctx.aegisRouter.AEGIS_ENGINE());
 
-      IAegisEngine engine = IAegisEngine(slot.engine);
+      IAegisEngine engine = IAegisEngine(engineAddr);
       uint256 shareId = uint256(PoolId.unwrap(pid));
       uint256 vaultShares = engine.balanceOf(address(this), shareId);
       if (vaultShares == 0) return;

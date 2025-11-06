@@ -20,7 +20,6 @@ library AegisTypes {
     PoolKey key; // FIXME: you don't have to store the PoolKey when you can pass it as a calldata parameter to all the stateful functions that require a PoolKey
     PositionInfo posBase;
     PositionInfo posLimit;
-    address engine;
   }
 
   struct TokenAmount {
