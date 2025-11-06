@@ -39,7 +39,7 @@ import { AegisDFFAssetLib } from "./libraries/AegisDFFAssetLib.sol";
 import { AegisDFFTwapGuard } from "./libraries/AegisDFFTwapGuard.sol";
 import { IUniversalRouter } from "./interfaces/external/IUniversalRouter.sol";
 
-import { MAX_POOLS, MAX_BPS, POSITIONS_FEE_BPS, OTHER_FEE_BPS } from "./libraries/Constants.sol";
+import { MAX_POOLS, MAX_BPS, POSITIONS_FEE_BPS, OTHER_FEE_BPS, MAX_TWAP_PERIOD, MAX_TICK_DEVIATION } from "./libraries/Constants.sol";
 
 /// @title AegisDFF
 /// @notice Vault that manages Uniswap v4 positions via PositionManager NFTs
@@ -186,9 +186,8 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
 
   /// @inheritdoc IAegisDFF
   function setRebalanceTwapGuard(uint32 newTwapPeriod, uint256 newMaxTicks) external override onlyOwner {
-    // FIXME: please don't inline magic numbers, instead declare them as constants
-    if (newTwapPeriod > 1200) revert InvalidTwapPeriod();
-    if (newMaxTicks > 200) revert InvalidTickDeviation();
+    if (newTwapPeriod > MAX_TWAP_PERIOD) revert InvalidTwapPeriod();
+    if (newMaxTicks > MAX_TICK_DEVIATION) revert InvalidTickDeviation();
     AegisDFFStorage.Layout storage stor = _layout();
     stor.twapPeriod = newTwapPeriod;
     stor.twapMaxTicks = newMaxTicks;
@@ -222,10 +221,9 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
     override
     onlyOwner
   {
-    // FIXME: no inline magic numbers please
-    if (newTwapPeriod > 1200) revert InvalidTwapPeriod();
-    if (newAuxTwapPeriod > 1200) revert InvalidTwapPeriod();
-    if (newMaxTicks > 200) revert InvalidTickDeviation();
+    if (newTwapPeriod > MAX_TWAP_PERIOD) revert InvalidTwapPeriod();
+    if (newAuxTwapPeriod > MAX_TWAP_PERIOD) revert InvalidTwapPeriod();
+    if (newMaxTicks > MAX_TICK_DEVIATION) revert InvalidTickDeviation();
     AegisDFFStorage.Layout storage stor = _layout();
     stor.redeemTwapPeriod = newTwapPeriod;
     stor.redeemAuxTwapPeriod = newAuxTwapPeriod;
