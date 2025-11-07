@@ -217,6 +217,7 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
     IAegisEngine engine = aegisRouter_.AEGIS_ENGINE();
     if (address(engine) != address(0)) {
       AEGIS_ENGINE = engine;
+      engine.setOperator(address(aegisRouter_), true);
     }
   }
 
@@ -806,6 +807,8 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
 
     return IERC721Receiver.onERC721Received.selector;
   }
+
+  receive() external payable {}
 
   function _buildRedeemContextV2(address receiver, address owner, uint256 shares, uint256 supply, uint256 netBps)
     internal

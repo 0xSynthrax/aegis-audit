@@ -115,9 +115,6 @@ library AegisDFFRedeemLib {
     external
     returns (uint256 outputAmount)
   {
-    // FIXME: why no redeem to native i.e. address(0)?
-    if (Currency.unwrap(targetCurrency) == address(0)) revert IAegisErrors.InvalidToken();
-
     _validateBasic(ctx);
     RedemptionTotals memory redTotals = _prepareRedemptionTotals(ctx, poolRegistry);
 
@@ -253,9 +250,6 @@ library AegisDFFRedeemLib {
     bool zeroForOneToAg,
     uint256 tokenCount
   ) private view returns (uint256) {
-    // FIXME: early return if native token i.e. address(0)?
-    if (Currency.unwrap(currency) == address(0)) return tokenCount;
-
     for (uint256 i = 0; i < tokenCount; ++i) {
       if (totals.tokens[i] == currency) return tokenCount;
     }

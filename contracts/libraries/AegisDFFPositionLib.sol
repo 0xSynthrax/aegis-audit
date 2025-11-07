@@ -13,6 +13,7 @@ import { IAllowanceTransfer } from "permit2/src/interfaces/IAllowanceTransfer.so
 import { Actions } from "@uniswap/v4-periphery/src/libraries/Actions.sol";
 import { LiquidityAmounts } from "aegis-dfm/libraries/LiquidityAmounts.sol";
 import { TickMath } from "@uniswap/v4-core/src/libraries/TickMath.sol";
+import { SqrtPriceMath } from "@uniswap/v4-core/src/libraries/SqrtPriceMath.sol";
 import { StateLibrary } from "@uniswap/v4-core/src/libraries/StateLibrary.sol";
 
 import { AegisTypes } from "./AegisTypes.sol";
@@ -131,8 +132,15 @@ library AegisDFFPositionLib {
     params[1] = abi.encode(slot.key.currency0);
     params[2] = abi.encode(slot.key.currency1);
 
+    uint256 nativeAmount;
+    if (slot.key.currency0.isAddressZero()) {
+      nativeAmount = amount0Needed;
+    } else if (slot.key.currency1.isAddressZero()) {
+      nativeAmount = amount1Needed;
+    }
+
     tokenId = ctx.positionManager.nextTokenId();
-    ctx.positionManager.modifyLiquidities(abi.encode(actions, params), block.timestamp);
+    ctx.positionManager.modifyLiquidities{ value: nativeAmount }(abi.encode(actions, params), block.timestamp);
 
     // Store tokenId
     if (isBase) {
@@ -331,7 +339,15 @@ library AegisDFFPositionLib {
     uint160 sqrtLower = TickMath.getSqrtPriceAtTick(tickLower);
     uint160 sqrtUpper = TickMath.getSqrtPriceAtTick(tickUpper);
 
-    return LiquidityAmounts.getAmountsForLiquidity(sqrtPriceX96, sqrtLower, sqrtUpper, liquidity);
+    // LiquidityAmounts floors; SqrtPriceMath lets us round up so settlements stay whole.
+    if (sqrtPriceX96 <= sqrtLower) {
+      amount0 = SqrtPriceMath.getAmount0Delta(sqrtLower, sqrtUpper, liquidity, true);
+    } else if (sqrtPriceX96 < sqrtUpper) {
+      amount0 = SqrtPriceMath.getAmount0Delta(sqrtPriceX96, sqrtUpper, liquidity, true);
+      amount1 = SqrtPriceMath.getAmount1Delta(sqrtLower, sqrtPriceX96, liquidity, true);
+    } else {
+      amount1 = SqrtPriceMath.getAmount1Delta(sqrtLower, sqrtUpper, liquidity, true);
+    }
   }
 
   /// @notice Aligns a tick to the nearest valid tick for the given spacing
@@ -408,7 +424,16 @@ library AegisDFFPositionLib {
 
       if (liquidityDelta > 0) {
         (uint256 agSpent, uint256 otherSpent) = _executeEngineDeposit(
-          ctx, pid, currency0, currency1, agIsToken0, liquidityDelta, amount0Desired, amount1Desired
+          ctx,
+          pid,
+          currency0,
+          currency1,
+          agIsToken0,
+          liquidityDelta,
+          amount0Desired,
+          amount1Desired,
+          baseLower,
+          baseUpper
         );
         baseLiquidity = liquidityDelta;
         agBudget = agSpent >= agBudget ? 0 : agBudget - agSpent;
@@ -738,7 +763,9 @@ library AegisDFFPositionLib {
     bool agIsToken0,
     uint128 liquidityDelta,
     uint256 amount0Desired,
-    uint256 amount1Desired
+    uint256 amount1Desired,
+    int24 tickLower,
+    int24 tickUpper
   ) private returns (uint256 agSpent, uint256 otherSpent) {
     // Note: Permit2 approvals for both tokens are done once in addPool()
     // No need to approve on every engine deposit
@@ -764,11 +791,19 @@ library AegisDFFPositionLib {
     IAegisRouterV1.ExecutionBatch[] memory batches = new IAegisRouterV1.ExecutionBatch[](1);
     batches[0] = IAegisRouterV1.ExecutionBatch({ requiresV4Unlock: true, actions: actions, params: params });
 
+    uint256 nativeValue;
+    // Permit2 handles ERC20 settlement, but ETH must be pre-funded: compute the exact native amount.
+    if (currency0.isAddressZero() || currency1.isAddressZero()) {
+      (uint256 amount0Required, uint256 amount1Required) =
+        getAmountsForLiquidity(ctx.sqrtPriceX96, tickLower, tickUpper, liquidityDelta);
+      nativeValue = currency0.isAddressZero() ? amount0Required : amount1Required;
+    }
+
     // Track balances
     uint256 bal0Before = currency0.balanceOfSelf();
     uint256 bal1Before = currency1.balanceOfSelf();
 
-    ctx.aegisRouter.execute(batches, block.timestamp + 1);
+    ctx.aegisRouter.execute{ value: nativeValue }(batches, block.timestamp + 1);
 
     uint256 spent0 = bal0Before - currency0.balanceOfSelf();
     uint256 spent1 = bal1Before - currency1.balanceOfSelf();
