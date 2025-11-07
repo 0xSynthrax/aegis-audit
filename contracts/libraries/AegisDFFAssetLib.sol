@@ -21,7 +21,9 @@ import { AegisDFFStorage } from "./AegisDFFStorage.sol";
 import { AegisTypes } from "./AegisTypes.sol";
 
 library AegisDFFAssetLib {
+  // FIXME: consider overhauling the implementation of this calc context and its usage in the business logic
   struct AssetCalcContext {
+    // FIXME: let's use the Currency user defined type here
     address agToken;
     address[] countedTokens;
     uint256[] numerators;
@@ -32,7 +34,9 @@ library AegisDFFAssetLib {
 
   struct V2Context {
     IPoolManager poolManager;
+    // FIXME: let's use the Currency type here
     address asset;
+    // Let's use the IAegisEngine interface type here
     address engine;
   }
 
@@ -132,6 +136,7 @@ library AegisDFFAssetLib {
     }
   }
 
+  // FIXME: this can be cleaned up, need to refactor this. You can use the aegis-engine/contracts/libraries/uniswap/OracleLibrary.sol getQuoteAtSqrtPrice function
   function _positionAgValue(
     uint256 tokenId,
     uint160 sqrtPriceX96,
@@ -254,11 +259,13 @@ library AegisDFFAssetLib {
     return _tokenPairToAg(idle0, idle1, priceX192, agIsToken0);
   }
 
+  // slot parameter is NOT used so can be removed
   function _v2TotalLiquidity(AegisTypes.PoolSlot storage slot, PoolId pid, V2Context memory ctx)
     private
     view
     returns (uint128 liquidity)
   {
+    // FIXME: engine should never be undefined for V2 so this can be removed
     if (ctx.engine == address(0)) return 0;
 
     (liquidity,,) =

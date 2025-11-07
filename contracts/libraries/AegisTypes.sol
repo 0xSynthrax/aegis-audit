@@ -13,7 +13,9 @@ library AegisTypes {
   struct PoolSlot {
     bool used;
     HookVariant variant;
+    // FIXME: why do we need to store the PoolKey if we can accept in as a calldata parameter?
     PoolKey key;
+    // FIXME: maybe rename to baseId and limitId
     uint256 posBase;
     uint256 posLimit;
   }

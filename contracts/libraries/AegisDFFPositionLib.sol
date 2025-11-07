@@ -594,6 +594,7 @@ library AegisDFFPositionLib {
     address otherToken = agIsToken0 ? Currency.unwrap(currency1) : Currency.unwrap(currency0);
 
     // Snapshot AG balance so we only redeploy tokens liberated from existing positions
+    // FIXME: use Currency balanceOfSelf method
     uint256 agBefore = IERC20(agToken).balanceOf(address(this));
     uint256 otherBefore = IERC20(otherToken).balanceOf(address(this));
 
@@ -609,6 +610,7 @@ library AegisDFFPositionLib {
 
     // Calculate budgets after pulling positions (includes principal + fees for redeployment)
     // otherBudget is allowed to consume the full balance since we will only have one pool per token pairing.
+    // FIXME: use Currency balanceOfSelf method
     uint256 agBudget = IERC20(agToken).balanceOf(address(this)) - agBefore;
     uint256 otherBudget = IERC20(otherToken).balanceOf(address(this));
 
@@ -689,6 +691,11 @@ library AegisDFFPositionLib {
     int24 limitLower;
     int24 limitUpper;
     uint128 limitLiq;
+
+    // FIXME: could this _createAutoTailPosition be significantly simplified if we did not care about agBudget and otherBudget
+    // but instead just currency0 and currency1, so if we've got currency1 left over then we know that the tail(limit) position will be on the left of the current price
+    // but if we have currency0 the tail(limit) position will be on the right of the current price
+    // This feedback could be applicable throughout the implementation, do we really need to care about AG and other or can we simply work with currency0 and currency1?
 
     if (agBudget > 0) {
       if (ctx.agIsToken0) {
