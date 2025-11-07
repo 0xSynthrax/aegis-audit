@@ -247,11 +247,10 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
     }
 
     // Require AEGIS_ROUTER to be set before allowing V2 hooks
-    if (address(AEGIS_ROUTER) == address(0)) revert NullAddress();
+    if (address(AEGIS_ROUTER) == address(0)) revert EngineMissing();
 
-    // Verify the hook has a valid engine
-    address engineAddr = address(IAegisHook(address(hook)).AEGIS_ENGINE());
-    if (engineAddr == address(0)) revert EngineMissing();
+    // Verify the hook has the same engine as our stored engine
+    if (address(AEGIS_ENGINE) != address(IAegisHook(address(hook)).AEGIS_ENGINE())) revert EngineMismatch();
 
     _hookVariants[hook] = AegisTypes.HookVariant.V2;
   }

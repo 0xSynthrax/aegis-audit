@@ -26,6 +26,7 @@ interface IAegisErrors {
   error OracleMissing();
   error UnsupportedAction();
   error UnsupportedCurrency();
+  error EngineMismatch();
   error EngineMissing();
   error EngineNotConfigured();
   error EngineLiquidityUnavailable();
@@ -45,5 +46,6 @@ interface IAegisErrors {
   error RedemptionRouteMissing(Currency token);
   error RedeemAmountTooLarge();
   error InsufficientLiquidity();
+  error TransferFailed();
 }
 
