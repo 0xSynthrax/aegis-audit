@@ -566,7 +566,8 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
       0, // baseLower (0 = full range)
       0, // baseUpper (0 = full range)
       0, // limitLower (0 = auto-calculate tail)
-      0 // limitUpper (0 = auto-calculate tail)
+      0, // limitUpper (0 = auto-calculate tail)
+      false
     );
 
     // ========== VALIDATION & EVENTS PHASE ==========
