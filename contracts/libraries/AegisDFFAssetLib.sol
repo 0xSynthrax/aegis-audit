@@ -14,6 +14,7 @@ import { LiquidityAmounts } from "aegis-dfm/libraries/LiquidityAmounts.sol";
 
 import { IAegisEngine } from "@solo-labs/aegis-engine/contracts/interfaces/IAegisEngine.sol";
 import { AegisStateLibrary } from "@solo-labs/aegis-engine/contracts/libraries/ae/state/AegisStateLibrary.sol";
+import { OracleLibrary } from "@solo-labs/aegis-engine/contracts/libraries/uniswap/OracleLibrary.sol";
 
 import { IAegisErrors } from "../interfaces/IAegisErrors.sol";
 
@@ -89,11 +90,11 @@ library AegisDFFAssetLib {
     uint256 priceX192 = uint256(sqrtPriceX96) * uint256(sqrtPriceX96);
     bool agIsToken0 = slot.key.currency0 == ctx.agToken;
 
-    ctx.agTotal += _positionAgValue(slot.baseId, sqrtPriceX96, priceX192, agIsToken0, positionManager);
-    ctx.agTotal += _positionAgValue(slot.limitId, sqrtPriceX96, priceX192, agIsToken0, positionManager);
+    ctx.agTotal += _positionAgValue(slot.baseId, sqrtPriceX96, agIsToken0, positionManager);
+    ctx.agTotal += _positionAgValue(slot.limitId, sqrtPriceX96, agIsToken0, positionManager);
 
     if (slot.variant == AegisTypes.HookVariant.V2) {
-      ctx.agTotal += _v2AssetValue(slot, pid, v2Ctx, sqrtPriceX96, priceX192, agIsToken0);
+      ctx.agTotal += _v2AssetValue(slot, pid, v2Ctx, sqrtPriceX96, agIsToken0);
     }
 
     _recordTokenPricing(slot, ctx, agIsToken0, priceX192);
@@ -134,11 +135,9 @@ library AegisDFFAssetLib {
     }
   }
 
-  // FIXME: this can be cleaned up, need to refactor this. You can use the aegis-engine/contracts/libraries/uniswap/OracleLibrary.sol getQuoteAtSqrtPrice function
   function _positionAgValue(
     uint256 tokenId,
     uint160 sqrtPriceX96,
-    uint256 priceX192,
     bool agIsToken0,
     IPositionManager positionManager
   ) private view returns (uint256) {
@@ -155,21 +154,26 @@ library AegisDFFAssetLib {
     uint160 sqrtUpper = TickMath.getSqrtPriceAtTick(tickUpper);
     (uint256 amount0, uint256 amount1) =
       LiquidityAmounts.getAmountsForLiquidity(sqrtPriceX96, sqrtLower, sqrtUpper, liquidity);
-    return _tokenPairToAg(amount0, amount1, priceX192, agIsToken0);
+    return _tokenPairToAg(amount0, amount1, sqrtPriceX96, agIsToken0);
   }
 
-  function _tokenPairToAg(uint256 amount0, uint256 amount1, uint256 priceX192, bool agIsToken0)
+  function _tokenPairToAg(uint256 amount0, uint256 amount1, uint160 sqrtPriceX96, bool agIsToken0)
     private
     pure
     returns (uint256)
   {
     if (amount0 == 0 && amount1 == 0) return 0;
-    uint256 q192 = uint256(1) << 192;
+    
     if (agIsToken0) {
-      uint256 agFromToken1 = amount1 == 0 ? 0 : FullMath.mulDiv(amount1, q192, priceX192);
+      // amount0 is AG, amount1 needs conversion
+      if (amount1 == 0) return amount0;
+      // Note: casting to uint128 is safe for realistic token amounts (would need >3e38 to overflow)
+      uint256 agFromToken1 = OracleLibrary.getQuoteAtSqrtPrice(sqrtPriceX96, uint128(amount1), false);
       return amount0 + agFromToken1;
     }
-    uint256 agFromToken0 = amount0 == 0 ? 0 : FullMath.mulDiv(amount0, priceX192, q192);
+    // amount1 is AG, amount0 needs conversion
+    if (amount0 == 0) return amount1;
+    uint256 agFromToken0 = OracleLibrary.getQuoteAtSqrtPrice(sqrtPriceX96, uint128(amount0), true);
     return amount1 + agFromToken0;
   }
 
@@ -200,14 +204,13 @@ library AegisDFFAssetLib {
     PoolId pid,
     V2Context memory ctx,
     uint160 sqrtPriceX96,
-    uint256 priceX192,
     bool agIsToken0
   ) private view returns (uint256) {
     (uint256 shareBalance, uint256 totalShares) = v2ShareInfo(slot, pid, ctx.engine);
     if (shareBalance == 0 || totalShares == 0) return 0;
 
-    uint256 value = _v2LiquidityValue(slot, pid, ctx, sqrtPriceX96, priceX192, agIsToken0, shareBalance, totalShares);
-    value += _v2IdleValue(slot, priceX192, agIsToken0, shareBalance, totalShares, ctx.engine);
+    uint256 value = _v2LiquidityValue(slot, pid, ctx, sqrtPriceX96, agIsToken0, shareBalance, totalShares);
+    value += _v2IdleValue(slot, sqrtPriceX96, agIsToken0, shareBalance, totalShares, ctx.engine);
     return value;
   }
 
@@ -216,7 +219,6 @@ library AegisDFFAssetLib {
     PoolId pid,
     V2Context memory ctx,
     uint160 sqrtPriceX96,
-    uint256 priceX192,
     bool agIsToken0,
     uint256 shareBalance,
     uint256 totalShares
@@ -231,12 +233,12 @@ library AegisDFFAssetLib {
     uint160 sqrtUpper = TickMath.getSqrtPriceAtTick(TickMath.MAX_TICK);
     (uint256 amount0, uint256 amount1) =
       LiquidityAmounts.getAmountsForLiquidity(sqrtPriceX96, sqrtLower, sqrtUpper, uint128(ownedLiq));
-    return _tokenPairToAg(amount0, amount1, priceX192, agIsToken0);
+    return _tokenPairToAg(amount0, amount1, sqrtPriceX96, agIsToken0);
   }
 
   function _v2IdleValue(
     AegisTypes.PoolData storage slot,
-    uint256 priceX192,
+    uint160 sqrtPriceX96,
     bool agIsToken0,
     uint256 shareBalance,
     uint256 totalShares,
@@ -253,7 +255,7 @@ library AegisDFFAssetLib {
     }
 
     if (idle0 == 0 && idle1 == 0) return 0;
-    return _tokenPairToAg(idle0, idle1, priceX192, agIsToken0);
+    return _tokenPairToAg(idle0, idle1, sqrtPriceX96, agIsToken0);
   }
 
   function _v2TotalLiquidity(PoolId pid, V2Context memory ctx)
