@@ -2,6 +2,7 @@
 pragma solidity ^0.8.25;
 
 import { PoolId } from "@uniswap/v4-core/src/types/PoolId.sol";
+import { IHooks } from "@uniswap/v4-core/src/interfaces/IHooks.sol";
 
 import { AegisTypes } from "./AegisTypes.sol";
 
@@ -24,14 +25,12 @@ library AegisDFFStorage {
     uint8 poolCount;
     mapping(PoolId => AegisTypes.PoolSlot) pools;
     mapping(PoolId => uint8) poolIndex;
-    // FIXME: instead of address use IHooks from uniswap/v4-core/src/interfaces/IHooks.sol
-    mapping(address => HookConfig) hookConfigs;
+    mapping(IHooks => HookConfig) hookConfigs;
     uint32 twapPeriod;
     uint32 redeemTwapPeriod;
     uint32 redeemAuxTwapPeriod;
-    // FIXME: we can use int24 for these max twap ticks
-    uint256 twapMaxTicks;
-    uint256 redeemTwapMaxTicks;
+    uint24 twapMaxTicks;
+    uint24 redeemTwapMaxTicks;
   }
 
   function layout() internal pure returns (Layout storage l) {

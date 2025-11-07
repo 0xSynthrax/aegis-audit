@@ -125,7 +125,7 @@ library AegisDFFTwapGuard {
   }
 
   /// @dev Validates that the spot tick doesn't deviate from TWAP by more than threshold
-  function _validateTwapDeviation(int24 twapTick, int24 spotTick, uint256 maxTicks) private pure {
+  function _validateTwapDeviation(int24 twapTick, int24 spotTick, uint24 maxTicks) private pure {
     int256 diff = int256(spotTick) - int256(twapTick);
     if (diff < 0) diff = -diff;
     uint256 deviation = uint256(diff);

@@ -21,11 +21,9 @@ import { AegisDFFStorage } from "./AegisDFFStorage.sol";
 import { AegisTypes } from "./AegisTypes.sol";
 
 library AegisDFFAssetLib {
-  // FIXME: consider overhauling the implementation of this calc context and its usage in the business logic
   struct AssetCalcContext {
-    // FIXME: let's use the Currency user defined type here
-    address agToken;
-    address[] countedTokens;
+    Currency agToken;
+    Currency[] countedTokens;
     uint256[] numerators;
     uint256[] denominators;
     uint8 counted;
@@ -34,12 +32,12 @@ library AegisDFFAssetLib {
 
   struct V2Context {
     IPoolManager poolManager;
-    // FIXME: let's use the Currency type here
-    address asset;
-    // Let's use the IAegisEngine interface type here
+    Currency asset;
+    // FIXME: Let's use the IAegisEngine interface type here
     address engine;
   }
 
+  // FIXME: let's use Currency for agToken here and use IAegisEngine for engineAddr(rename to engine)
   function computeTotalAssets(
     address agToken,
     IPoolManager poolManager,
@@ -55,15 +53,15 @@ library AegisDFFAssetLib {
     }
 
     AssetCalcContext memory ctx = AssetCalcContext({
-      agToken: agToken,
-      countedTokens: new address[](n),
+      agToken: Currency.wrap(agToken),
+      countedTokens: new Currency[](n),
       numerators: new uint256[](n),
       denominators: new uint256[](n),
       counted: 0,
       agTotal: 0
     });
 
-    V2Context memory v2Ctx = V2Context({ poolManager: poolManager, asset: agToken, engine: engineAddr });
+    V2Context memory v2Ctx = V2Context({ poolManager: poolManager, asset: Currency.wrap(agToken), engine: engineAddr });
 
     for (uint8 i = 0; i < n; ++i) {
       _processPoolAssets(stor, poolManager, positionManager, i, ctx, v2Ctx);
@@ -89,10 +87,10 @@ library AegisDFFAssetLib {
     if (sqrtPriceX96 == 0) return;
 
     uint256 priceX192 = uint256(sqrtPriceX96) * uint256(sqrtPriceX96);
-    bool agIsToken0 = Currency.unwrap(slot.key.currency0) == ctx.agToken;
+    bool agIsToken0 = slot.key.currency0 == ctx.agToken;
 
-    ctx.agTotal += _positionAgValue(slot.posBase, sqrtPriceX96, priceX192, agIsToken0, positionManager);
-    ctx.agTotal += _positionAgValue(slot.posLimit, sqrtPriceX96, priceX192, agIsToken0, positionManager);
+    ctx.agTotal += _positionAgValue(slot.baseId, sqrtPriceX96, priceX192, agIsToken0, positionManager);
+    ctx.agTotal += _positionAgValue(slot.limitId, sqrtPriceX96, priceX192, agIsToken0, positionManager);
 
     if (slot.variant == AegisTypes.HookVariant.V2) {
       ctx.agTotal += _v2AssetValue(slot, pid, v2Ctx, sqrtPriceX96, priceX192, agIsToken0);
@@ -107,7 +105,7 @@ library AegisDFFAssetLib {
     bool agIsToken0,
     uint256 priceX192
   ) private view {
-    address nonAgToken = agIsToken0 ? Currency.unwrap(slot.key.currency1) : Currency.unwrap(slot.key.currency0);
+    Currency nonAgToken = agIsToken0 ? slot.key.currency1 : slot.key.currency0;
     if (priceX192 == 0 || _tokenSeen(ctx.countedTokens, ctx.counted, nonAgToken)) {
       return;
     }
@@ -124,13 +122,13 @@ library AegisDFFAssetLib {
   }
 
   function _calculateIdleTokenValues(
-    address[] memory countedTokens,
+    Currency[] memory countedTokens,
     uint256[] memory numerators,
     uint256[] memory denominators,
     uint8 counted
   ) private view returns (uint256 agTotal) {
     for (uint8 j = 0; j < counted; ++j) {
-      uint256 balance = Currency.wrap(countedTokens[j]).balanceOfSelf();
+      uint256 balance = countedTokens[j].balanceOfSelf();
       if (balance == 0) continue;
       agTotal += FullMath.mulDiv(balance, numerators[j], denominators[j]);
     }
@@ -175,7 +173,7 @@ library AegisDFFAssetLib {
     return amount1 + agFromToken0;
   }
 
-  function _tokenSeen(address[] memory tokens, uint256 length, address token) private pure returns (bool) {
+  function _tokenSeen(Currency[] memory tokens, uint256 length, Currency token) private pure returns (bool) {
     for (uint256 i = 0; i < length; ++i) {
       if (tokens[i] == token) return true;
     }
@@ -259,17 +257,16 @@ library AegisDFFAssetLib {
     return _tokenPairToAg(idle0, idle1, priceX192, agIsToken0);
   }
 
+  // FIXME: remove used slot parameter
   // slot parameter is NOT used so can be removed
   function _v2TotalLiquidity(AegisTypes.PoolSlot storage slot, PoolId pid, V2Context memory ctx)
     private
     view
     returns (uint128 liquidity)
   {
-    // FIXME: engine should never be undefined for V2 so this can be removed
-    if (ctx.engine == address(0)) return 0;
-
-    (liquidity,,) =
-      StateLibrary.getPositionInfo(ctx.poolManager, pid, ctx.engine, TickMath.MIN_TICK, TickMath.MAX_TICK, bytes32(0));
+    (liquidity,,) = StateLibrary.getPositionInfo(
+      ctx.poolManager, pid, ctx.engine, TickMath.MIN_TICK, TickMath.MAX_TICK, bytes32(0)
+    );
   }
 }
 

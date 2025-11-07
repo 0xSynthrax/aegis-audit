@@ -15,9 +15,8 @@ library AegisTypes {
     HookVariant variant;
     // FIXME: why do we need to store the PoolKey if we can accept in as a calldata parameter?
     PoolKey key;
-    // FIXME: maybe rename to baseId and limitId
-    uint256 posBase;
-    uint256 posLimit;
+    uint256 baseId; // Position NFT token ID for base position
+    uint256 limitId; // Position NFT token ID for limit position
   }
 }
 

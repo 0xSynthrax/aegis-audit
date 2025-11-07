@@ -4,6 +4,7 @@ pragma solidity ^0.8.25;
 import { IAllowanceTransfer } from "permit2/src/interfaces/IAllowanceTransfer.sol";
 
 import { IPoolManager } from "@uniswap/v4-core/src/interfaces/IPoolManager.sol";
+import { IHooks } from "@uniswap/v4-core/src/interfaces/IHooks.sol";
 import { PoolKey } from "@uniswap/v4-core/src/types/PoolKey.sol";
 import { PoolId } from "@uniswap/v4-core/src/types/PoolId.sol";
 
@@ -133,19 +134,19 @@ interface IAegisDFF {
   /// @param hook Hook contract to inspect.
   /// @return variant Hook variant (None if not allowed, V1/V2 if allowed).
   /// @return engine Associated engine address for engine hooks.
-  function hookConfigs(address hook) external view returns (AegisTypes.HookVariant variant, address engine);
+  function hookConfigs(IHooks hook) external view returns (AegisTypes.HookVariant variant, address engine);
 
   /// @notice Returns complete pool information including variant, engine, and current NFT positions.
   /// @param pid Pool identifier to inspect.
   /// @return variant Hook variant used by the pool.
   /// @return key Underlying `PoolKey` for the pool.
   /// @return engine Associated engine address for engine pools.
-  /// @return posBase Stored base position token ID.
-  /// @return posLimit Stored limit position token ID.
+  /// @return baseId Stored base position token ID.
+  /// @return limitId Stored limit position token ID.
   function getPoolInfo(PoolId pid)
     external
     view
-    returns (AegisTypes.HookVariant variant, PoolKey memory key, address engine, uint256 posBase, uint256 posLimit);
+    returns (AegisTypes.HookVariant variant, PoolKey memory key, address engine, uint256 baseId, uint256 limitId);
 
   /// @notice Returns the base and limit position information for a specific pool.
   /// @param pid Pool identifier to inspect.
@@ -171,7 +172,7 @@ interface IAegisDFF {
   /// @notice Configures the TWAP-based price validation guard for rebalancing (owner only).
   /// @param newTwapPeriod Time window in seconds for the rebalancing TWAP (max 1200s).
   /// @param newMaxTicks Maximum allowed tick deviation between spot and TWAP (max 200).
-  function setRebalanceTwapGuard(uint32 newTwapPeriod, uint256 newMaxTicks) external;
+  function setRebalanceTwapGuard(uint32 newTwapPeriod, uint24 newMaxTicks) external;
 
   /// @notice Grants comprehensive approvals for a token through Permit2 (owner only).
   /// @dev Approves the token to Permit2 (ERC20 approval), then approves PositionManager,
@@ -188,18 +189,18 @@ interface IAegisDFF {
   /// @notice Whitelists or removes a V1 hook (owner only).
   /// @param hook Hook contract address.
   /// @param allowed Whether the hook should be whitelisted.
-  function setV1Hook(address hook, bool allowed) external;
+  function setV1Hook(IHooks hook, bool allowed) external;
 
   /// @notice Whitelists or removes a V2 hook along with its engine (owner only).
   /// @param hook Hook contract address.
   /// @param allowed Whether the hook should be whitelisted.
-  function setV2Hook(address hook, bool allowed) external;
+  function setV2Hook(IHooks hook, bool allowed) external;
 
   /// @notice Configures the TWAP-based price validation guard for redeem and withdraw actions (owner only).
   /// @param newTwapPeriod Primary TWAP window in seconds (max 1200s).
   /// @param newAuxTwapPeriod Auxiliary TWAP window in seconds (max 1200s).
   /// @param newMaxTicks Maximum allowed tick deviation for redemption (max 200).
-  function setRedeemTwapGuard(uint32 newTwapPeriod, uint32 newAuxTwapPeriod, uint256 newMaxTicks) external;
+  function setRedeemTwapGuard(uint32 newTwapPeriod, uint32 newAuxTwapPeriod, uint24 newMaxTicks) external;
 
   /// @notice Registers a new Uniswap V4 pool for the vault to manage (owner only).
   /// @param key Fully specified `PoolKey` for the pool to add.

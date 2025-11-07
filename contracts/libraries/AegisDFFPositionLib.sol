@@ -137,9 +137,9 @@ library AegisDFFPositionLib {
 
     // Store tokenId
     if (isBase) {
-      slot.posBase = tokenId;
+      slot.baseId = tokenId;
     } else {
-      slot.posLimit = tokenId;
+      slot.limitId = tokenId;
     }
 
     return (tokenId, liquidity);
@@ -464,7 +464,7 @@ library AegisDFFPositionLib {
     bool isFullRange = (baseLower == fullRangeLower && baseUpper == fullRangeUpper);
 
     // Mint base position if full range or no existing base
-    if (isFullRange || slot.posBase == 0) {
+    if (isFullRange || slot.baseId == 0) {
       uint128 baseLiq = getLiquidityForAmounts(
         ctx.sqrtPriceX96,
         baseLower,
@@ -567,6 +567,7 @@ library AegisDFFPositionLib {
     );
   }
 
+  // FIXME: let's accept Currency for agToken here
   function _rebalanceVault(
     IPoolManager poolManager,
     IPositionManager positionManager,
@@ -594,25 +595,23 @@ library AegisDFFPositionLib {
     address otherToken = agIsToken0 ? Currency.unwrap(currency1) : Currency.unwrap(currency0);
 
     // Snapshot AG balance so we only redeploy tokens liberated from existing positions
-    // FIXME: use Currency balanceOfSelf method
-    uint256 agBefore = IERC20(agToken).balanceOf(address(this));
-    uint256 otherBefore = IERC20(otherToken).balanceOf(address(this));
+    uint256 agBefore = Currency.wrap(agToken).balanceOfSelf();
+    uint256 otherBefore = Currency.wrap(otherToken).balanceOfSelf();
 
     // Pull existing positions first (collects both principal + fees)
-    if (slot.posBase != 0) {
-      _pullPosition(positionManager, slot, slot.posBase);
-      slot.posBase = 0;
+    if (slot.baseId != 0) {
+      _pullPosition(positionManager, slot, slot.baseId);
+      slot.baseId = 0;
     }
-    if (slot.posLimit != 0) {
-      _pullPosition(positionManager, slot, slot.posLimit);
-      slot.posLimit = 0;
+    if (slot.limitId != 0) {
+      _pullPosition(positionManager, slot, slot.limitId);
+      slot.limitId = 0;
     }
 
     // Calculate budgets after pulling positions (includes principal + fees for redeployment)
     // otherBudget is allowed to consume the full balance since we will only have one pool per token pairing.
-    // FIXME: use Currency balanceOfSelf method
-    uint256 agBudget = IERC20(agToken).balanceOf(address(this)) - agBefore;
-    uint256 otherBudget = IERC20(otherToken).balanceOf(address(this));
+    uint256 agBudget = Currency.wrap(agToken).balanceOfSelf() - agBefore;
+    uint256 otherBudget = Currency.wrap(otherToken).balanceOfSelf();
 
     // Build context
     RebalanceContext memory ctx = RebalanceContext({

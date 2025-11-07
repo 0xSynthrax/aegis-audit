@@ -8,4 +8,4 @@ uint256 constant OTHER_FEE_BPS = 500;
 
 // TWAP guard limits
 uint32 constant MAX_TWAP_PERIOD = 1200; // 20 minutes max
-uint256 constant MAX_TICK_DEVIATION = 200; // Max tick deviation allowed
+uint24 constant MAX_TICK_DEVIATION = 200; // Max tick deviation allowed
