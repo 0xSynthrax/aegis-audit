@@ -35,16 +35,14 @@ library AegisDFFAssetLib {
   struct V2Context {
     IPoolManager poolManager;
     Currency asset;
-    // FIXME: Let's use the IAegisEngine interface type here
-    address engine;
+    IAegisEngine engine;
   }
 
-  // FIXME: use IAegisEngine for engineAddr(rename to engine)
   function computeTotalAssets(
     Currency agToken,
     IPoolManager poolManager,
     IPositionManager positionManager,
-    address engineAddr,
+    IAegisEngine engine,
     PoolRegistry.State storage poolRegistry
   ) external view returns (uint256) {
     uint8 n = poolRegistry.count();
@@ -63,7 +61,7 @@ library AegisDFFAssetLib {
       agTotal: 0
     });
 
-    V2Context memory v2Ctx = V2Context({ poolManager: poolManager, asset: agToken, engine: engineAddr });
+    V2Context memory v2Ctx = V2Context({ poolManager: poolManager, asset: agToken, engine: engine });
 
     for (uint8 i = 0; i < n; ++i) {
       _processPoolAssets(poolRegistry, poolManager, positionManager, i, ctx, v2Ctx);
@@ -186,13 +184,12 @@ library AegisDFFAssetLib {
   // V2 helpers (migrated from AegisDFFEngineLib)
   // -------------------------------------------------------------------------
 
-  function v2ShareInfo(AegisTypes.PoolData storage slot, PoolId pid, address engineAddr)
+  function v2ShareInfo(AegisTypes.PoolData storage slot, PoolId pid, IAegisEngine engine)
     internal
     view
     returns (uint256 shareBalance, uint256 totalShares)
   {
-    if (engineAddr == address(0)) revert IAegisErrors.EngineNotConfigured();
-    IAegisEngine engine = IAegisEngine(engineAddr);
+    if (address(engine) == address(0)) revert IAegisErrors.EngineNotConfigured();
     uint256 shareId = uint256(PoolId.unwrap(pid));
     shareBalance = engine.balanceOf(address(this), shareId);
     totalShares = AegisStateLibrary.getTotalSupply(engine, shareId);
@@ -243,14 +240,14 @@ library AegisDFFAssetLib {
     bool agIsToken0,
     uint256 shareBalance,
     uint256 totalShares,
-    address engineAddr
+    IAegisEngine engine
   ) private view returns (uint256) {
-    uint256 idle0 = slot.key.currency0.balanceOf(engineAddr);
+    uint256 idle0 = slot.key.currency0.balanceOf(address(engine));
     if (idle0 != 0) {
       idle0 = FullMath.mulDiv(idle0, shareBalance, totalShares);
     }
 
-    uint256 idle1 = slot.key.currency1.balanceOf(engineAddr);
+    uint256 idle1 = slot.key.currency1.balanceOf(address(engine));
     if (idle1 != 0) {
       idle1 = FullMath.mulDiv(idle1, shareBalance, totalShares);
     }
@@ -265,7 +262,7 @@ library AegisDFFAssetLib {
     returns (uint128 liquidity)
   {
     (liquidity,,) = StateLibrary.getPositionInfo(
-      ctx.poolManager, pid, ctx.engine, TickMath.MIN_TICK, TickMath.MAX_TICK, bytes32(0)
+      ctx.poolManager, pid, address(ctx.engine), TickMath.MIN_TICK, TickMath.MAX_TICK, bytes32(0)
     );
   }
 }

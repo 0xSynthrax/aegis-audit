@@ -703,7 +703,7 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
   /// @inheritdoc IAegisDFF
   function totalAssets() public view override(ERC4626, IAegisDFF) returns (uint256) {
     return AegisDFFAssetLib.computeTotalAssets(
-      Currency.wrap(asset()), POOL_MANAGER, POSITION_MANAGER, address(AEGIS_ENGINE), _poolRegistry
+      Currency.wrap(asset()), POOL_MANAGER, POSITION_MANAGER, AEGIS_ENGINE, _poolRegistry
     );
   }
 
@@ -830,7 +830,7 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
 
     // V2 variants also need to verify that the vault no longer owns engine shares.
     if (slot.variant == AegisTypes.HookVariant.V2) {
-      (uint256 shareBalance,) = AegisDFFAssetLib.v2ShareInfo(slot, pid, address(AEGIS_ENGINE));
+      (uint256 shareBalance,) = AegisDFFAssetLib.v2ShareInfo(slot, pid, AEGIS_ENGINE);
       if (shareBalance != 0) revert ActivePositions();
     }
 
