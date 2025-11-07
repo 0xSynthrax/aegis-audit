@@ -4,12 +4,15 @@ pragma solidity ^0.8.25;
 import { IAllowanceTransfer } from "permit2/src/interfaces/IAllowanceTransfer.sol";
 
 import { IPoolManager } from "@uniswap/v4-core/src/interfaces/IPoolManager.sol";
+import { IHooks } from "@uniswap/v4-core/src/interfaces/IHooks.sol";
 import { PoolKey } from "@uniswap/v4-core/src/types/PoolKey.sol";
 import { PoolId } from "@uniswap/v4-core/src/types/PoolId.sol";
+import { Currency } from "@uniswap/v4-core/src/types/Currency.sol";
 
 import { IPositionManager } from "@uniswap/v4-periphery/src/interfaces/IPositionManager.sol";
 
 import { IAegisRouterV1 } from "@solo-labs/aegis-engine/contracts/interfaces/IAegisRouterV1.sol";
+import { IAegisEngine } from "@solo-labs/aegis-engine/contracts/interfaces/IAegisEngine.sol";
 
 import { IUniversalRouter } from "../interfaces/external/IUniversalRouter.sol";
 import { AegisTypes } from "../libraries/AegisTypes.sol";
@@ -28,12 +31,7 @@ interface IAegisDFF {
 
   /// @notice Emitted when the vault seeds a pool by minting a new position.
   event PoolSeeded(
-    PoolId indexed poolId,
-    uint256 agSpent,
-    uint128 liquidity,
-    int24 tickLower,
-    int24 tickUpper,
-    bytes32 salt
+    PoolId indexed poolId, uint256 agSpent, uint128 liquidity, int24 tickLower, int24 tickUpper, uint256 tokenId
   );
 
   /// @notice Emitted when the vault seeds a pool using an existing NFT position.
@@ -74,11 +72,7 @@ interface IAegisDFF {
 
   /// @notice Emitted when shares are redeemed entirely into AG.
   event RedeemedAegis(
-    PoolId indexed poolId,
-    address indexed owner,
-    address indexed receiver,
-    uint256 sharesBurned,
-    uint256 amountAg
+    PoolId indexed poolId, address indexed owner, address indexed receiver, uint256 sharesBurned, uint256 amountAg
   );
 
   /// @notice Emitted when idle AG is redeemed proportionally for a user.
@@ -87,25 +81,12 @@ interface IAegisDFF {
   /// @notice Emitted when fees are collected from positions.
   event FeesCollected(PoolId indexed poolId, uint256 amountToken0, uint256 amountToken1);
 
-  /// @notice Emitted when liquidity is migrated from a DFM pool to an Engine pool.
-  event PoolMigrated(
-    PoolId indexed dfmPoolId,
-    PoolId indexed enginePoolId,
-    uint256 agRecovered,
-    uint256 otherRecovered,
-    uint128 baseLiquidity,
-    uint128 limitLiquidity
-  );
+  /// @notice Emitted when liquidity is migrated from a V1 pool to a V2 pool.
+  event PoolMigrated(PoolId indexed v1PoolId, PoolId indexed v2PoolId, uint128 baseLiquidity, uint128 limitLiquidity);
 
   // -------------------------------------------------------------------------
   // Constant & immutable getters
   // -------------------------------------------------------------------------
-
-  /// @notice Maximum number of Uniswap V4 pools the vault will manage at once.
-  function MAX_POOLS() external pure returns (uint8);
-
-  /// @notice Basis point denominator used throughout the contract.
-  function MAX_BPS() external pure returns (uint256);
 
   /// @notice Canonical Permit2 allowance transfer helper.
   function PERMIT2() external view returns (IAllowanceTransfer);
@@ -118,6 +99,9 @@ interface IAegisDFF {
 
   /// @notice Aegis router used to execute engine operations.
   function AEGIS_ROUTER() external view returns (IAegisRouterV1);
+
+  /// @notice Aegis engine used for V2 pools.
+  function AEGIS_ENGINE() external view returns (IAegisEngine);
 
   /// @notice Universal router used for AG conversions.
   function UNIVERSAL_ROUTER() external view returns (IUniversalRouter);
@@ -132,7 +116,7 @@ interface IAegisDFF {
   /// @notice Returns the pool ID at the given index in the active pools array.
   /// @param index Position within the active pool ID array.
   /// @return poolId Pool identifier stored at `index`.
-  function poolIds(uint256 index) external view returns (PoolId poolId);
+  function poolIds(uint8 index) external view returns (PoolId poolId);
 
   /// @notice Returns the total number of active pools managed by this vault.
   function poolCount() external view returns (uint8);
@@ -140,7 +124,7 @@ interface IAegisDFF {
   /// @notice Returns the full pool slot data for a given pool ID.
   /// @param pid Pool identifier to query.
   /// @return slot Stored slot metadata and position info.
-  function pools(PoolId pid) external view returns (AegisTypes.PoolSlot memory slot);
+  function pools(PoolId pid) external view returns (AegisTypes.PoolData memory slot);
 
   /// @notice Returns the array index for a given pool ID.
   /// @param pid Pool identifier to resolve.
@@ -149,40 +133,27 @@ interface IAegisDFF {
 
   /// @notice Returns the stored configuration for a hook address.
   /// @param hook Hook contract to inspect.
-  /// @return allowed Whether the hook is whitelisted.
-  /// @return variant Hook variant (DFM or Engine).
+  /// @return variant Hook variant (None if not allowed, V1/V2 if allowed).
   /// @return engine Associated engine address for engine hooks.
-  function hookConfigs(address hook)
-    external
-    view
-    returns (bool allowed, AegisTypes.HookVariant variant, address engine);
+  function hookConfigs(IHooks hook) external view returns (AegisTypes.HookVariant variant, address engine);
 
   /// @notice Returns complete pool information including variant, engine, and current NFT positions.
   /// @param pid Pool identifier to inspect.
   /// @return variant Hook variant used by the pool.
   /// @return key Underlying `PoolKey` for the pool.
   /// @return engine Associated engine address for engine pools.
-  /// @return posBase Stored base position info.
-  /// @return posLimit Stored limit position info.
+  /// @return baseId Stored base position token ID.
+  /// @return limitId Stored limit position token ID.
   function getPoolInfo(PoolId pid)
     external
     view
-    returns (
-      AegisTypes.HookVariant variant,
-      PoolKey memory key,
-      address engine,
-      AegisTypes.PositionInfo memory posBase,
-      AegisTypes.PositionInfo memory posLimit
-    );
+    returns (AegisTypes.HookVariant variant, PoolKey memory key, address engine, uint256 baseId, uint256 limitId);
 
   /// @notice Returns the base and limit position information for a specific pool.
   /// @param pid Pool identifier to inspect.
-  /// @return base Stored base position information.
-  /// @return limit Stored limit position information.
-  function getPoolPositions(PoolId pid)
-    external
-    view
-    returns (AegisTypes.PositionInfo memory base, AegisTypes.PositionInfo memory limit);
+  /// @return base Stored base position token ID.
+  /// @return limit Stored limit position token ID.
+  function getPoolPositions(PoolId pid) external view returns (uint256 base, uint256 limit);
 
   /// @notice Checks if a pool is actively managed by the vault.
   /// @param pid Pool identifier to check.
@@ -202,29 +173,35 @@ interface IAegisDFF {
   /// @notice Configures the TWAP-based price validation guard for rebalancing (owner only).
   /// @param newTwapPeriod Time window in seconds for the rebalancing TWAP (max 1200s).
   /// @param newMaxTicks Maximum allowed tick deviation between spot and TWAP (max 200).
-  function setRebalanceTwapGuard(uint32 newTwapPeriod, uint256 newMaxTicks) external;
+  function setRebalanceTwapGuard(uint32 newTwapPeriod, uint24 newMaxTicks) external;
 
-  /// @notice Approves a token for Permit2 allowance transfers (owner only).
-  /// @param token ERC20 token to approve for Permit2 transfers.
-  /// @param amount Permit2 allowance amount.
-  /// @param expiration Permit2 allowance expiration timestamp.
-  function approvePermit2Token(address token, uint160 amount, uint48 expiration) external;
+  /// @notice Grants comprehensive approvals for a token through Permit2 (owner only).
+  /// @dev Approves the token to Permit2 (ERC20 approval), then approves PositionManager,
+  ///      AegisRouter, and UniversalRouter to spend the token via Permit2.
+  /// @param token The ERC20 token to approve.
+  function approveToken(address token) external;
 
-  /// @notice Whitelists or removes a Spot hook (owner only).
+  /// @notice Sets the Aegis Router address (owner only).
+  /// @dev Must be set before V2 hooks can be added. Can be set after deployment.
+  ///      Automatically initializes engine operator permissions if engine is available.
+  /// @param aegisRouter_ The Aegis Router contract address.
+  function setAegisRouter(IAegisRouterV1 aegisRouter_) external;
+
+  /// @notice Whitelists or removes a V1 hook (owner only).
   /// @param hook Hook contract address.
   /// @param allowed Whether the hook should be whitelisted.
-  function setSpotHook(address hook, bool allowed) external;
+  function setV1Hook(IHooks hook, bool allowed) external;
 
-  /// @notice Whitelists or removes an Engine hook along with its engine (owner only).
+  /// @notice Whitelists or removes a V2 hook along with its engine (owner only).
   /// @param hook Hook contract address.
   /// @param allowed Whether the hook should be whitelisted.
-  function setEngineHook(address hook, bool allowed) external;
+  function setV2Hook(IHooks hook, bool allowed) external;
 
   /// @notice Configures the TWAP-based price validation guard for redeem and withdraw actions (owner only).
   /// @param newTwapPeriod Primary TWAP window in seconds (max 1200s).
   /// @param newAuxTwapPeriod Auxiliary TWAP window in seconds (max 1200s).
   /// @param newMaxTicks Maximum allowed tick deviation for redemption (max 200).
-  function setRedeemTwapGuard(uint32 newTwapPeriod, uint32 newAuxTwapPeriod, uint256 newMaxTicks) external;
+  function setRedeemTwapGuard(uint32 newTwapPeriod, uint32 newAuxTwapPeriod, uint24 newMaxTicks) external;
 
   /// @notice Registers a new Uniswap V4 pool for the vault to manage (owner only).
   /// @param key Fully specified `PoolKey` for the pool to add.
@@ -249,9 +226,10 @@ interface IAegisDFF {
 
   /// @notice Rebalances a pool to full range with optional tail position (owner only).
   /// @param pid Pool identifier to rebalance.
+  /// @param consumeAllAg If true, uses entire AG balance; if false, only uses tokens from pulled positions.
   /// @return baseLiquidity Liquidity deployed into the full-range position.
   /// @return limitLiquidity Liquidity deployed into the tail position.
-  function rebalanceFullRange(PoolId pid) external returns (uint128 baseLiquidity, uint128 limitLiquidity);
+  function rebalanceFullRange(PoolId pid, bool consumeAllAg) external returns (uint128 baseLiquidity, uint128 limitLiquidity);
 
   /// @notice Rebalances a pool to an arbitrary range with optional tail position (owner only).
   /// @param pid Pool identifier to rebalance.
@@ -259,11 +237,17 @@ interface IAegisDFF {
   /// @param baseUpper Upper tick for the new base position.
   /// @param limitLower Lower tick for the limit/tail position (0 => auto).
   /// @param limitUpper Upper tick for the limit/tail position (0 => auto).
+  /// @param consumeAllAg If true, uses entire AG balance; if false, only uses tokens from pulled positions.
   /// @return baseLiquidity Liquidity deployed into the new base position.
   /// @return limitLiquidity Liquidity deployed into the tail position, if any.
-  function rebalanceArbitraryRange(PoolId pid, int24 baseLower, int24 baseUpper, int24 limitLower, int24 limitUpper)
-    external
-    returns (uint128 baseLiquidity, uint128 limitLiquidity);
+  function rebalanceArbitraryRange(
+    PoolId pid,
+    int24 baseLower,
+    int24 baseUpper,
+    int24 limitLower,
+    int24 limitUpper,
+    bool consumeAllAg
+  ) external returns (uint128 baseLiquidity, uint128 limitLiquidity);
 
   /// @notice Collects accrued fees for the stored base and limit positions in a pool (owner only).
   /// @param pid Pool identifier from which to collect fees.
@@ -271,14 +255,21 @@ interface IAegisDFF {
   /// @return amountToken1 Fees collected in token1.
   function collectFees(PoolId pid) external returns (uint256 amountToken0, uint256 amountToken1);
 
-  /// @notice Migrates liquidity from a DFM pool to an Engine pool (owner only).
-  /// @param dfmPid Pool identifier of the source DFM pool.
-  /// @param engineKey PoolKey of the destination Engine pool.
-  /// @return baseLiquidity Engine base liquidity minted during migration.
-  /// @return limitLiquidity Engine tail liquidity minted during migration.
-  function migratePoolToEngine(PoolId dfmPid, PoolKey calldata engineKey)
-    external
-    returns (uint128 baseLiquidity, uint128 limitLiquidity);
+  /// @notice Migrates liquidity from a V1 pool to a V2 pool (owner only).
+  /// @dev Liquidates V1 positions, removes V1 pool, adds V2 pool, creates new V2 positions.
+  ///      Slippage protection: set minBaseLiquidity=0 and minLimitLiquidity=0 to accept any result.
+  /// @param v1PoolId Pool identifier of the source V1 pool to migrate from.
+  /// @param v2PoolKey PoolKey of the destination V2 pool to migrate to.
+  /// @param minBaseLiquidity Minimum acceptable base liquidity after migration (0 = no minimum).
+  /// @param minLimitLiquidity Minimum acceptable limit liquidity after migration (0 = no minimum).
+  /// @return baseLiquidity Actual V2 base liquidity minted during migration.
+  /// @return limitLiquidity Actual V2 tail liquidity minted during migration.
+  function migratePoolFromV1ToV2(
+    PoolId v1PoolId,
+    PoolKey calldata v2PoolKey,
+    uint128 minBaseLiquidity,
+    uint128 minLimitLiquidity
+  ) external returns (uint128 baseLiquidity, uint128 limitLiquidity);
 
   /// @notice Closes all base and limit positions for a pool without redeploying (owner only).
   /// @param pid Pool identifier whose positions should be withdrawn.
@@ -287,22 +278,6 @@ interface IAegisDFF {
   // -------------------------------------------------------------------------
   // Redemption
   // -------------------------------------------------------------------------
-
-  /// @notice Redeems shares by burning proportional liquidity from all positions (charges 2.5% fee).
-  /// @dev FEE STRUCTURE:
-  ///      - 2.5% fee is deducted from all token distributions (idle balances and withdrawn liquidity).
-  ///      - Fee compensates remaining vault holders for gas costs and liquidity fragmentation.
-  ///      - Fee is retained in the vault, increasing value for remaining shareholders.
-  ///      - Users receive 97.5% of their proportional share (multiplied by 975/1000).
-  ///      - To avoid this fee, call `redeem` to convert everything to AG (no fee).
-  /// @param shares Vault shares to burn.
-  /// @param receiver Address receiving proportional token payouts.
-  /// @param owner Address whose shares are burned.
-  /// @return tokens Array of token addresses returned after fees.
-  /// @return amounts Array of token amounts returned after fees.
-  function redeemFromPositions(uint256 shares, address receiver, address owner)
-    external
-    returns (address[] memory tokens, uint256[] memory amounts);
 
   /// @notice Burns shares proportionally with minimum output guarantees (2.5% fee).
   /// @dev Returns proportional mix of tokens with slippage protection on total value.
@@ -314,7 +289,7 @@ interface IAegisDFF {
   /// @return amounts Array of token amounts returned.
   function redeemFromPositions(uint256 shares, address receiver, address owner, uint256[] calldata minAmountsOut)
     external
-    returns (address[] memory tokens, uint256[] memory amounts);
+    returns (Currency[] memory tokens, uint256[] memory amounts);
 
   /// @notice Standard ERC4626 deposit (permanently disabled in the implementation).
   /// @param assets Amount of assets attempting to deposit (reverts since disabled).
@@ -347,26 +322,15 @@ interface IAegisDFF {
     external
     returns (uint256 assets);
 
-  /// @notice Redeems shares and converts to a specific non-AG token (5% fee).
-  /// @dev Converts all intermediate tokens to AG and swaps through the configured router.
-  /// @param shares Vault shares to burn.
-  /// @param receiver Address receiving the target token.
-  /// @param owner Address whose shares are burned.
-  /// @param targetToken Token to receive instead of AG.
-  /// @return outputAmount Amount of `targetToken` transferred to `receiver` after fees.
-  function redeemToOther(uint256 shares, address receiver, address owner, address targetToken)
-    external
-    returns (uint256 outputAmount);
-
   /// @notice Redeems shares and converts to a specific non-AG token with slippage protection (5% fee).
   /// @dev Converts all intermediate tokens to AG and swaps through the configured router.
   /// @param shares Vault shares to burn.
   /// @param receiver Address receiving the target token.
   /// @param owner Address whose shares are burned.
-  /// @param targetToken Token to receive instead of AG.
-  /// @param minAmountOut Minimum amount of targetToken expected.
-  /// @return outputAmount Amount of `targetToken` transferred to `receiver` after fees.
-  function redeemToOther(uint256 shares, address receiver, address owner, address targetToken, uint256 minAmountOut)
+  /// @param currency Token to receive instead of AG.
+  /// @param minAmountOut Minimum amount of currency expected.
+  /// @return outputAmount Amount of `currency` transferred to `receiver` after fees.
+  function redeemToOther(uint256 shares, address receiver, address owner, Currency currency, uint256 minAmountOut)
     external
     returns (uint256 outputAmount);
 

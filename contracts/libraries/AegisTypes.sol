@@ -6,26 +6,17 @@ import { PoolKey } from "@uniswap/v4-core/src/types/PoolKey.sol";
 library AegisTypes {
   enum HookVariant {
     None,
-    DFM,
-    Engine
+    V1,
+    V2
   }
 
-  struct PositionInfo {
-    uint256 tokenId;
-  }
-
-  struct PoolSlot {
+  struct PoolData {
     bool used;
     HookVariant variant;
+    // PoolKey stored in PoolData to support ERC4626 totalAssets() and pool iteration without breaking standard compliance
     PoolKey key;
-    PositionInfo posBase;
-    PositionInfo posLimit;
-    address engine;
-  }
-
-  struct TokenAmount {
-    address token;
-    uint256 amount;
+    uint256 baseId; // Position NFT token ID for base position
+    uint256 limitId; // Position NFT token ID for limit position
   }
 }
 
