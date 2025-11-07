@@ -224,7 +224,7 @@ library AegisDFFAssetLib {
     uint256 shareBalance,
     uint256 totalShares
   ) private view returns (uint256) {
-    uint128 totalLiq = _v2TotalLiquidity(slot, pid, ctx);
+    uint128 totalLiq = _v2TotalLiquidity(pid, ctx);
     if (totalLiq == 0) return 0;
 
     uint256 ownedLiq = FullMath.mulDiv(totalLiq, shareBalance, totalShares);
@@ -259,9 +259,7 @@ library AegisDFFAssetLib {
     return _tokenPairToAg(idle0, idle1, priceX192, agIsToken0);
   }
 
-  // FIXME: remove used slot parameter
-  // slot parameter is NOT used so can be removed
-  function _v2TotalLiquidity(AegisTypes.PoolData storage slot, PoolId pid, V2Context memory ctx)
+  function _v2TotalLiquidity(PoolId pid, V2Context memory ctx)
     private
     view
     returns (uint128 liquidity)
