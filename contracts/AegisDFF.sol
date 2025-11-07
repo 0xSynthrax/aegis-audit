@@ -670,7 +670,7 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
   }
 
   /// @inheritdoc IAegisDFF
-  function redeemToOther(uint256 shares, address receiver, address owner, address targetCurrency, uint256 minAmountOut)
+  function redeemToOther(uint256 shares, address receiver, address owner, Currency currency, uint256 minAmountOut)
     external
     override
     nonReentrant
@@ -686,7 +686,7 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
     uint256 supply = totalSupply();
     uint256 netBps = MAX_BPS - OTHER_FEE_BPS;
     AegisDFFRedeemLib.RedeemContext memory ctx = _buildRedeemContextV2(receiver, owner, shares, supply, netBps);
-    outputAmount = AegisDFFRedeemLib.redeemToOther(ctx, Currency.wrap(targetCurrency), _poolRegistry);
+    outputAmount = AegisDFFRedeemLib.redeemToOther(ctx, currency, _poolRegistry);
 
     // Verify slippage protection
     if (outputAmount < minAmountOut) {
@@ -696,7 +696,7 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
     _burn(ctx.owner, ctx.shares);
 
     if (outputAmount > 0) {
-      IERC20(targetCurrency).safeTransfer(ctx.receiver, outputAmount);
+      currency.transfer(ctx.receiver, outputAmount);
     }
   }
 
@@ -750,7 +750,7 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
       _spendAllowance(owner, msg.sender, shares);
     }
 
-    address agToken = asset();
+    Currency agToken = Currency.wrap(asset());
     uint256 supply = totalSupply();
     if (supply == 0) revert NoSharesOutstanding();
     if (shares > supply) revert RedeemExceedsSupply();
@@ -767,7 +767,7 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
       return 0;
     }
 
-    IERC20(agToken).safeTransfer(receiver, assets);
+    agToken.transfer(receiver, assets);
     return assets;
   }
 
