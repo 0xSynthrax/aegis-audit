@@ -495,20 +495,20 @@ library AegisDFFPositionLib {
 
       if (agBudget > 0) {
         if (ctx.agIsToken0) {
-          limitLower = ((ctx.currentTick / tickSpacing) + 1) * tickSpacing;
+          limitLower = alignTickToSpacing(ctx.currentTick, tickSpacing, false) + tickSpacing;
           limitUpper = fullRangeUpper;
         } else {
           limitLower = fullRangeLower;
-          limitUpper = (ctx.currentTick / tickSpacing) * tickSpacing;
+          limitUpper = alignTickToSpacing(ctx.currentTick, tickSpacing, false) - tickSpacing;
         }
 
         limitLiq = _getLiquidityForSingleSide(ctx.sqrtPriceX96, limitLower, limitUpper, agBudget, ctx.agIsToken0);
       } else {
         if (ctx.agIsToken0) {
           limitLower = fullRangeLower;
-          limitUpper = (ctx.currentTick / tickSpacing) * tickSpacing;
+          limitUpper = alignTickToSpacing(ctx.currentTick, tickSpacing, false) - tickSpacing;
         } else {
-          limitLower = ((ctx.currentTick / tickSpacing) + 1) * tickSpacing;
+          limitLower = alignTickToSpacing(ctx.currentTick, tickSpacing, false) + tickSpacing;
           limitUpper = fullRangeUpper;
         }
 
@@ -693,19 +693,19 @@ library AegisDFFPositionLib {
 
     if (agBudget > 0) {
       if (ctx.agIsToken0) {
-        limitLower = ((ctx.currentTick / tickSpacing) + 1) * tickSpacing;
+        limitLower = alignTickToSpacing(ctx.currentTick, tickSpacing, false) + tickSpacing;
         limitUpper = fullRangeUpper;
       } else {
         limitLower = fullRangeLower;
-        limitUpper = (ctx.currentTick / tickSpacing) * tickSpacing;
+        limitUpper = alignTickToSpacing(ctx.currentTick, tickSpacing, false) - tickSpacing;
       }
       limitLiq = _getLiquidityForSingleSide(ctx.sqrtPriceX96, limitLower, limitUpper, agBudget, ctx.agIsToken0);
     } else {
       if (ctx.agIsToken0) {
         limitLower = fullRangeLower;
-        limitUpper = (ctx.currentTick / tickSpacing) * tickSpacing;
+        limitUpper = alignTickToSpacing(ctx.currentTick, tickSpacing, false) - tickSpacing;
       } else {
-        limitLower = ((ctx.currentTick / tickSpacing) + 1) * tickSpacing;
+        limitLower = alignTickToSpacing(ctx.currentTick, tickSpacing, false) + tickSpacing;
         limitUpper = fullRangeUpper;
       }
       limitLiq = _getLiquidityForSingleSide(ctx.sqrtPriceX96, limitLower, limitUpper, otherBudget, !ctx.agIsToken0);
