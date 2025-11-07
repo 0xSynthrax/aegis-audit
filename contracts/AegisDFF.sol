@@ -402,7 +402,7 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
   }
 
   /// @inheritdoc IAegisDFF
-  function rebalanceFullRange(PoolId pid)
+  function rebalanceFullRange(PoolId pid, bool consumeAllAg)
     external
     override
     onlyOwner
@@ -423,19 +423,22 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
       0, // baseLower (0 = full range)
       0, // baseUpper (0 = full range)
       0, // limitLower (0 = auto-calculate tail)
-      0 // limitUpper (0 = auto-calculate tail)
+      0, // limitUpper (0 = auto-calculate tail)
+      consumeAllAg
     );
 
     emit Rebalanced(pid, baseLiquidity, limitLiquidity);
   }
 
   /// @inheritdoc IAegisDFF
-  function rebalanceArbitraryRange(PoolId pid, int24 baseLower, int24 baseUpper, int24 limitLower, int24 limitUpper)
-    external
-    override
-    onlyOwner
-    rebalanceCheck(pid)
-    returns (uint128 baseLiquidity, uint128 limitLiquidity)
+  function rebalanceArbitraryRange(
+    PoolId pid,
+    int24 baseLower,
+    int24 baseUpper,
+    int24 limitLower,
+    int24 limitUpper,
+    bool consumeAllAg
+  ) external override onlyOwner rebalanceCheck(pid) returns (uint128 baseLiquidity, uint128 limitLiquidity)
   {
     AegisTypes.PoolData storage slot = _poolRegistry.getData(pid);
 
@@ -451,7 +454,8 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
       baseLower,
       baseUpper,
       limitLower,
-      limitUpper
+      limitUpper,
+      consumeAllAg
     );
 
     emit Rebalanced(pid, baseLiquidity, limitLiquidity);

@@ -226,9 +226,10 @@ interface IAegisDFF {
 
   /// @notice Rebalances a pool to full range with optional tail position (owner only).
   /// @param pid Pool identifier to rebalance.
+  /// @param consumeAllAg If true, uses entire AG balance; if false, only uses tokens from pulled positions.
   /// @return baseLiquidity Liquidity deployed into the full-range position.
   /// @return limitLiquidity Liquidity deployed into the tail position.
-  function rebalanceFullRange(PoolId pid) external returns (uint128 baseLiquidity, uint128 limitLiquidity);
+  function rebalanceFullRange(PoolId pid, bool consumeAllAg) external returns (uint128 baseLiquidity, uint128 limitLiquidity);
 
   /// @notice Rebalances a pool to an arbitrary range with optional tail position (owner only).
   /// @param pid Pool identifier to rebalance.
@@ -236,11 +237,17 @@ interface IAegisDFF {
   /// @param baseUpper Upper tick for the new base position.
   /// @param limitLower Lower tick for the limit/tail position (0 => auto).
   /// @param limitUpper Upper tick for the limit/tail position (0 => auto).
+  /// @param consumeAllAg If true, uses entire AG balance; if false, only uses tokens from pulled positions.
   /// @return baseLiquidity Liquidity deployed into the new base position.
   /// @return limitLiquidity Liquidity deployed into the tail position, if any.
-  function rebalanceArbitraryRange(PoolId pid, int24 baseLower, int24 baseUpper, int24 limitLower, int24 limitUpper)
-    external
-    returns (uint128 baseLiquidity, uint128 limitLiquidity);
+  function rebalanceArbitraryRange(
+    PoolId pid,
+    int24 baseLower,
+    int24 baseUpper,
+    int24 limitLower,
+    int24 limitUpper,
+    bool consumeAllAg
+  ) external returns (uint128 baseLiquidity, uint128 limitLiquidity);
 
   /// @notice Collects accrued fees for the stored base and limit positions in a pool (owner only).
   /// @param pid Pool identifier from which to collect fees.

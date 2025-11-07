@@ -548,7 +548,8 @@ library AegisDFFPositionLib {
     int24 baseLower,
     int24 baseUpper,
     int24 limitLower,
-    int24 limitUpper
+    int24 limitUpper,
+    bool consumeAllAg
   ) external returns (uint128 baseLiquidity, uint128 limitLiquidity) {
     return _rebalanceVault(
       poolManager,
@@ -561,7 +562,8 @@ library AegisDFFPositionLib {
       baseLower,
       baseUpper,
       limitLower,
-      limitUpper
+      limitUpper,
+      consumeAllAg
     );
   }
 
@@ -576,7 +578,8 @@ library AegisDFFPositionLib {
     int24 baseLower,
     int24 baseUpper,
     int24 limitLower,
-    int24 limitUpper
+    int24 limitUpper,
+    bool consumeAllAg
   ) private returns (uint128 baseLiquidity, uint128 limitLiquidity) {
     // Auto-calculate full range if base ticks are 0
     if (baseLower == 0 && baseUpper == 0) {
@@ -607,7 +610,7 @@ library AegisDFFPositionLib {
 
     // Calculate budgets after pulling positions (includes principal + fees for redeployment)
     // otherBudget is allowed to consume the full balance since we will only have one pool per token pairing.
-    uint256 agBudget = agToken.balanceOfSelf() - agBefore;
+    uint256 agBudget = consumeAllAg ? agToken.balanceOfSelf() : agToken.balanceOfSelf() - agBefore;
     uint256 otherBudget = otherToken.balanceOfSelf();
 
     // Build context
@@ -687,11 +690,6 @@ library AegisDFFPositionLib {
     int24 limitLower;
     int24 limitUpper;
     uint128 limitLiq;
-
-    // FIXME: could this _createAutoTailPosition be significantly simplified if we did not care about agBudget and otherBudget
-    // but instead just currency0 and currency1, so if we've got currency1 left over then we know that the tail(limit) position will be on the left of the current price
-    // but if we have currency0 the tail(limit) position will be on the right of the current price
-    // This feedback could be applicable throughout the implementation, do we really need to care about AG and other or can we simply work with currency0 and currency1?
 
     if (agBudget > 0) {
       if (ctx.agIsToken0) {
