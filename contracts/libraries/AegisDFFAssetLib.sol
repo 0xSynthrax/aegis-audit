@@ -17,10 +17,12 @@ import { AegisStateLibrary } from "@solo-labs/aegis-engine/contracts/libraries/a
 
 import { IAegisErrors } from "../interfaces/IAegisErrors.sol";
 
-import { AegisDFFStorage } from "./AegisDFFStorage.sol";
+import { PoolRegistry } from "./PoolRegistry.sol";
 import { AegisTypes } from "./AegisTypes.sol";
 
 library AegisDFFAssetLib {
+  using PoolRegistry for PoolRegistry.State;
+
   struct AssetCalcContext {
     Currency agToken;
     Currency[] countedTokens;
@@ -37,23 +39,23 @@ library AegisDFFAssetLib {
     address engine;
   }
 
-  // FIXME: let's use Currency for agToken here and use IAegisEngine for engineAddr(rename to engine)
+  // FIXME: use IAegisEngine for engineAddr(rename to engine)
   function computeTotalAssets(
-    address agToken,
+    Currency agToken,
     IPoolManager poolManager,
     IPositionManager positionManager,
-    address engineAddr
+    address engineAddr,
+    PoolRegistry.State storage poolRegistry
   ) external view returns (uint256) {
-    AegisDFFStorage.Layout storage stor = AegisDFFStorage.layout();
-    uint8 n = stor.poolCount;
+    uint8 n = poolRegistry.count();
 
-    uint256 agTotal = Currency.wrap(agToken).balanceOfSelf();
+    uint256 agTotal = agToken.balanceOfSelf();
     if (n == 0 || address(poolManager) == address(0)) {
       return agTotal;
     }
 
     AssetCalcContext memory ctx = AssetCalcContext({
-      agToken: Currency.wrap(agToken),
+      agToken: agToken,
       countedTokens: new Currency[](n),
       numerators: new uint256[](n),
       denominators: new uint256[](n),
@@ -61,10 +63,10 @@ library AegisDFFAssetLib {
       agTotal: 0
     });
 
-    V2Context memory v2Ctx = V2Context({ poolManager: poolManager, asset: Currency.wrap(agToken), engine: engineAddr });
+    V2Context memory v2Ctx = V2Context({ poolManager: poolManager, asset: agToken, engine: engineAddr });
 
     for (uint8 i = 0; i < n; ++i) {
-      _processPoolAssets(stor, poolManager, positionManager, i, ctx, v2Ctx);
+      _processPoolAssets(poolRegistry, poolManager, positionManager, i, ctx, v2Ctx);
     }
 
     ctx.agTotal += _calculateIdleTokenValues(ctx.countedTokens, ctx.numerators, ctx.denominators, ctx.counted);
@@ -72,15 +74,15 @@ library AegisDFFAssetLib {
   }
 
   function _processPoolAssets(
-    AegisDFFStorage.Layout storage stor,
+    PoolRegistry.State storage poolRegistry,
     IPoolManager manager,
     IPositionManager positionManager,
     uint8 index,
     AssetCalcContext memory ctx,
     V2Context memory v2Ctx
   ) private view {
-    PoolId pid = stor.poolIds[index];
-    AegisTypes.PoolSlot storage slot = stor.pools[pid];
+    PoolId pid = poolRegistry.getPoolId(index);
+    AegisTypes.PoolData storage slot = poolRegistry.getData(pid);
     if (!slot.used) return;
 
     (uint160 sqrtPriceX96,,,) = StateLibrary.getSlot0(manager, pid);
@@ -100,7 +102,7 @@ library AegisDFFAssetLib {
   }
 
   function _recordTokenPricing(
-    AegisTypes.PoolSlot storage slot,
+    AegisTypes.PoolData storage slot,
     AssetCalcContext memory ctx,
     bool agIsToken0,
     uint256 priceX192
@@ -184,7 +186,7 @@ library AegisDFFAssetLib {
   // V2 helpers (migrated from AegisDFFEngineLib)
   // -------------------------------------------------------------------------
 
-  function v2ShareInfo(AegisTypes.PoolSlot storage slot, PoolId pid, address engineAddr)
+  function v2ShareInfo(AegisTypes.PoolData storage slot, PoolId pid, address engineAddr)
     internal
     view
     returns (uint256 shareBalance, uint256 totalShares)
@@ -197,7 +199,7 @@ library AegisDFFAssetLib {
   }
 
   function _v2AssetValue(
-    AegisTypes.PoolSlot storage slot,
+    AegisTypes.PoolData storage slot,
     PoolId pid,
     V2Context memory ctx,
     uint160 sqrtPriceX96,
@@ -213,7 +215,7 @@ library AegisDFFAssetLib {
   }
 
   function _v2LiquidityValue(
-    AegisTypes.PoolSlot storage slot,
+    AegisTypes.PoolData storage slot,
     PoolId pid,
     V2Context memory ctx,
     uint160 sqrtPriceX96,
@@ -236,7 +238,7 @@ library AegisDFFAssetLib {
   }
 
   function _v2IdleValue(
-    AegisTypes.PoolSlot storage slot,
+    AegisTypes.PoolData storage slot,
     uint256 priceX192,
     bool agIsToken0,
     uint256 shareBalance,
@@ -259,7 +261,7 @@ library AegisDFFAssetLib {
 
   // FIXME: remove used slot parameter
   // slot parameter is NOT used so can be removed
-  function _v2TotalLiquidity(AegisTypes.PoolSlot storage slot, PoolId pid, V2Context memory ctx)
+  function _v2TotalLiquidity(AegisTypes.PoolData storage slot, PoolId pid, V2Context memory ctx)
     private
     view
     returns (uint128 liquidity)

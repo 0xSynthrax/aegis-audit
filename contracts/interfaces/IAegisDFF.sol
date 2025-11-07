@@ -7,6 +7,7 @@ import { IPoolManager } from "@uniswap/v4-core/src/interfaces/IPoolManager.sol";
 import { IHooks } from "@uniswap/v4-core/src/interfaces/IHooks.sol";
 import { PoolKey } from "@uniswap/v4-core/src/types/PoolKey.sol";
 import { PoolId } from "@uniswap/v4-core/src/types/PoolId.sol";
+import { Currency } from "@uniswap/v4-core/src/types/Currency.sol";
 
 import { IPositionManager } from "@uniswap/v4-periphery/src/interfaces/IPositionManager.sol";
 
@@ -115,7 +116,7 @@ interface IAegisDFF {
   /// @notice Returns the pool ID at the given index in the active pools array.
   /// @param index Position within the active pool ID array.
   /// @return poolId Pool identifier stored at `index`.
-  function poolIds(uint256 index) external view returns (PoolId poolId);
+  function poolIds(uint8 index) external view returns (PoolId poolId);
 
   /// @notice Returns the total number of active pools managed by this vault.
   function poolCount() external view returns (uint8);
@@ -123,7 +124,7 @@ interface IAegisDFF {
   /// @notice Returns the full pool slot data for a given pool ID.
   /// @param pid Pool identifier to query.
   /// @return slot Stored slot metadata and position info.
-  function pools(PoolId pid) external view returns (AegisTypes.PoolSlot memory slot);
+  function pools(PoolId pid) external view returns (AegisTypes.PoolData memory slot);
 
   /// @notice Returns the array index for a given pool ID.
   /// @param pid Pool identifier to resolve.
@@ -281,7 +282,7 @@ interface IAegisDFF {
   /// @return amounts Array of token amounts returned.
   function redeemFromPositions(uint256 shares, address receiver, address owner, uint256[] calldata minAmountsOut)
     external
-    returns (address[] memory tokens, uint256[] memory amounts);
+    returns (Currency[] memory tokens, uint256[] memory amounts);
 
   /// @notice Standard ERC4626 deposit (permanently disabled in the implementation).
   /// @param assets Amount of assets attempting to deposit (reverts since disabled).

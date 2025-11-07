@@ -32,7 +32,7 @@ import { IAegisRouterV1 } from "@solo-labs/aegis-engine/contracts/interfaces/IAe
 import { AegisTypes } from "./libraries/AegisTypes.sol";
 import { IAegisErrors } from "./interfaces/IAegisErrors.sol";
 import { IAegisDFF } from "./interfaces/IAegisDFF.sol";
-import { AegisDFFStorage } from "./libraries/AegisDFFStorage.sol";
+import { PoolRegistry } from "./libraries/PoolRegistry.sol";
 import { AegisDFFRedeemLib } from "./libraries/AegisDFFRedeemLib.sol";
 import { AegisDFFPositionLib } from "./libraries/AegisDFFPositionLib.sol";
 import { AegisDFFAssetLib } from "./libraries/AegisDFFAssetLib.sol";
@@ -55,6 +55,7 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
   using CurrencyLibrary for Currency;
   using SafeERC20 for IERC20;
   using PositionInfoLibrary for PositionInfo;
+  using PoolRegistry for PoolRegistry.State;
 
   IAllowanceTransfer public immutable override PERMIT2;
   IPoolManager public immutable override POOL_MANAGER;
@@ -63,6 +64,25 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
   IAegisEngine public override AEGIS_ENGINE;
   IUniversalRouter public immutable override UNIVERSAL_ROUTER;
   uint256 public immutable override REBALANCE_START;
+
+  // ========== STATE VARIABLES ==========
+
+  // Pool registry
+  PoolRegistry.State private _poolRegistry;
+
+  // Hook configuration
+  mapping(IHooks => AegisTypes.HookVariant) private _hookVariants;
+
+  // TWAP guard configuration for rebalancing
+  uint32 private _rebalanceTwapPeriod;
+  uint24 private _rebalanceTwapMaxTicks;
+
+  // TWAP guard configuration for redemptions
+  uint32 private _redeemTwapPeriod;
+  uint32 private _redeemAuxTwapPeriod;
+  uint24 private _redeemTwapMaxTicks;
+
+  // ========== ERRORS ==========
 
   error HighVolatility(int24 twapTick, int24 spotTick, uint256 threshold);
   error UnexpectedNftSender(address sender);
@@ -91,12 +111,11 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
     UNIVERSAL_ROUTER = universalRouter_;
     REBALANCE_START = rebalanceStart_;
 
-    AegisDFFStorage.Layout storage stor = _layout();
-    stor.twapPeriod = 60;
-    stor.twapMaxTicks = 50;
-    stor.redeemTwapPeriod = 60; // 1 minute TWAP
-    stor.redeemAuxTwapPeriod = 300; // 5 minute auxiliary TWAP
-    stor.redeemTwapMaxTicks = 100; // Default threshold
+    _rebalanceTwapPeriod = 60;
+    _rebalanceTwapMaxTicks = 50;
+    _redeemTwapPeriod = 60; // 1 minute TWAP
+    _redeemAuxTwapPeriod = 300; // 5 minute auxiliary TWAP
+    _redeemTwapMaxTicks = 100; // Default threshold
 
     // Mint initial 1 billion shares to deployer
     _mint(msg.sender, 1_000_000_000 * 10 ** decimals());
@@ -107,44 +126,43 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
   modifier rebalanceCheck(PoolId pid) {
     if (block.timestamp < REBALANCE_START) revert RebalanceNotStarted();
 
-    AegisDFFStorage.Layout storage stor = _layout();
-    AegisTypes.PoolSlot storage slot = stor.pools[pid];
+    AegisTypes.PoolData storage slot = _poolRegistry.getData(pid);
     if (!slot.used) revert UnknownPool();
 
-    AegisDFFTwapGuard.enforceRebalanceTwapGuard(POOL_MANAGER, stor, pid, slot);
+    AegisDFFTwapGuard.enforceRebalanceTwapGuard(POOL_MANAGER, _rebalanceTwapPeriod, _rebalanceTwapMaxTicks, pid, slot);
     _;
   }
 
   // ---------- Getters ----------
 
   /// @inheritdoc IAegisDFF
-  function poolIds(uint256 index) public view override returns (PoolId) {
-    return _layout().poolIds[index];
+  function poolIds(uint8 index) public view override returns (PoolId) {
+    return _poolRegistry.getPoolId(index);
   }
 
   /// @inheritdoc IAegisDFF
   function poolCount() public view override returns (uint8) {
-    return _layout().poolCount;
+    return _poolRegistry.count();
   }
 
   /// @inheritdoc IAegisDFF
-  function pools(PoolId pid) public view override returns (AegisTypes.PoolSlot memory) {
-    return _layout().pools[pid];
+  function pools(PoolId pid) public view override returns (AegisTypes.PoolData memory) {
+    return _poolRegistry.getData(pid);
   }
 
   /// @inheritdoc IAegisDFF
   function poolIndex(PoolId pid) public view override returns (uint8) {
-    return _layout().poolIndex[pid];
+    return _poolRegistry.getIndex(pid);
   }
 
   /// @inheritdoc IAegisDFF
   function hookConfigs(IHooks hook) public view override returns (AegisTypes.HookVariant variant, address engine) {
-    AegisDFFStorage.HookConfig storage cfg = _layout().hookConfigs[hook];
+    variant = _hookVariants[hook];
     // For V2 hooks, return the stored engine
-    if (cfg.variant == AegisTypes.HookVariant.V2) {
+    if (variant == AegisTypes.HookVariant.V2) {
       engine = address(AEGIS_ENGINE);
     }
-    return (cfg.variant, engine);
+    return (variant, engine);
   }
 
   /// @inheritdoc IAegisDFF
@@ -154,8 +172,7 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
     override
     returns (AegisTypes.HookVariant variant, PoolKey memory key, address engine, uint256 baseId, uint256 limitId)
   {
-    AegisDFFStorage.Layout storage stor = _layout();
-    AegisTypes.PoolSlot storage slot = stor.pools[pid];
+    AegisTypes.PoolData storage slot = _poolRegistry.getData(pid);
     if (!slot.used) revert UnknownPool();
 
     // For V2 pools, return the stored engine address
@@ -168,12 +185,12 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
 
   /// @inheritdoc IAegisDFF
   function isPoolActive(PoolId pid) external view override returns (bool) {
-    return _layout().pools[pid].used;
+    return _poolRegistry.isActive(pid);
   }
 
   /// @inheritdoc IAegisDFF
   function activePoolCount() external view override returns (uint8) {
-    return _layout().poolCount;
+    return _poolRegistry.count();
   }
 
   // ---------- Admin ----------
@@ -206,11 +223,10 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
   /// @inheritdoc IAegisDFF
   function setV1Hook(IHooks hook, bool allowed) external override onlyOwner {
     if (address(hook) == address(0)) revert InvalidHook();
-    AegisDFFStorage.Layout storage stor = _layout();
     if (allowed) {
-      stor.hookConfigs[hook] = AegisDFFStorage.HookConfig({ variant: AegisTypes.HookVariant.V1 });
+      _hookVariants[hook] = AegisTypes.HookVariant.V1;
     } else {
-      delete stor.hookConfigs[hook];
+      delete _hookVariants[hook];
     }
   }
 
@@ -218,17 +234,15 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
   function setRebalanceTwapGuard(uint32 newTwapPeriod, uint24 newMaxTicks) external override onlyOwner {
     if (newTwapPeriod > MAX_TWAP_PERIOD) revert InvalidTwapPeriod();
     if (newMaxTicks > MAX_TICK_DEVIATION) revert InvalidTickDeviation();
-    AegisDFFStorage.Layout storage stor = _layout();
-    stor.twapPeriod = newTwapPeriod;
-    stor.twapMaxTicks = newMaxTicks;
+    _rebalanceTwapPeriod = newTwapPeriod;
+    _rebalanceTwapMaxTicks = newMaxTicks;
   }
 
   /// @inheritdoc IAegisDFF
   function setV2Hook(IHooks hook, bool allowed) external override onlyOwner {
     if (address(hook) == address(0)) revert InvalidHook();
-    AegisDFFStorage.Layout storage stor = _layout();
     if (!allowed) {
-      delete stor.hookConfigs[hook];
+      delete _hookVariants[hook];
       return;
     }
 
@@ -239,7 +253,7 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
     address engineAddr = address(IAegisHook(address(hook)).AEGIS_ENGINE());
     if (engineAddr == address(0)) revert EngineMissing();
 
-    stor.hookConfigs[hook] = AegisDFFStorage.HookConfig({ variant: AegisTypes.HookVariant.V2 });
+    _hookVariants[hook] = AegisTypes.HookVariant.V2;
   }
 
   /// @inheritdoc IAegisDFF
@@ -251,67 +265,48 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
     if (newTwapPeriod > MAX_TWAP_PERIOD) revert InvalidTwapPeriod();
     if (newAuxTwapPeriod > MAX_TWAP_PERIOD) revert InvalidTwapPeriod();
     if (newMaxTicks > MAX_TICK_DEVIATION) revert InvalidTickDeviation();
-    AegisDFFStorage.Layout storage stor = _layout();
-    stor.redeemTwapPeriod = newTwapPeriod;
-    stor.redeemAuxTwapPeriod = newAuxTwapPeriod;
-    stor.redeemTwapMaxTicks = newMaxTicks;
+    _redeemTwapPeriod = newTwapPeriod;
+    _redeemAuxTwapPeriod = newAuxTwapPeriod;
+    _redeemTwapMaxTicks = newMaxTicks;
   }
 
   // ---------- Pool registry ----------
 
   /// @inheritdoc IAegisDFF
   function addPool(PoolKey calldata key) external override onlyOwner returns (PoolId pid, uint8 idx) {
-    AegisDFFStorage.Layout storage stor = _layout();
-    if (stor.poolCount >= MAX_POOLS) revert MaxPoolsExceeded();
-
     pid = key.toId();
-    if (stor.pools[pid].used) revert PoolAlreadyExists();
 
     Currency assetCurrency = Currency.wrap(asset());
     Currency currency0 = key.currency0;
     Currency currency1 = key.currency1;
     if (!(currency0 == assetCurrency) && !(currency1 == assetCurrency)) revert PoolMissingAsset();
 
-    AegisDFFStorage.HookConfig memory config = stor.hookConfigs[key.hooks];
-    if (config.variant == AegisTypes.HookVariant.None) revert HookNotAllowed();
+    AegisTypes.HookVariant variant = _hookVariants[key.hooks];
+    if (variant == AegisTypes.HookVariant.None) revert HookNotAllowed();
 
     // Validate pool is initialized (which implicitly validates non-identical currencies and valid tick spacing)
     (uint160 sqrtPriceX96,,,) = StateLibrary.getSlot0(POOL_MANAGER, pid);
     if (sqrtPriceX96 == 0) revert PoolNotInitialized();
 
-    idx = stor.poolCount;
-    stor.poolIds[idx] = pid;
-    stor.poolIndex[pid] = idx;
-    stor.poolCount = idx + 1;
-
-    stor.pools[pid] = AegisTypes.PoolSlot({ used: true, variant: config.variant, key: key, baseId: 0, limitId: 0 });
+    (pid, idx) = _poolRegistry.add(key, variant);
 
     emit PoolAdded(pid, idx, key);
   }
 
   /// @inheritdoc IAegisDFF
   function removePool(PoolId pid) external override onlyOwner {
-    uint8 idx = _removePool(_layout(), pid);
+    uint8 idx = _removePool(pid);
     emit PoolRemoved(pid, idx);
   }
 
   /// @inheritdoc IAegisDFF
   function listActivePools() external view override returns (PoolId[] memory ids, PoolKey[] memory keys) {
-    AegisDFFStorage.Layout storage stor = _layout();
-    uint8 n = stor.poolCount;
-    ids = new PoolId[](n);
-    keys = new PoolKey[](n);
-    for (uint8 i = 0; i < n; ++i) {
-      PoolId pid = stor.poolIds[i];
-      ids[i] = pid;
-      keys[i] = stor.pools[pid].key;
-    }
+    return _poolRegistry.listAll();
   }
 
   /// @inheritdoc IAegisDFF
   function getPoolPositions(PoolId pid) external view override returns (uint256 base, uint256 limit) {
-    AegisDFFStorage.Layout storage stor = _layout();
-    AegisTypes.PoolSlot storage slot = stor.pools[pid];
+    AegisTypes.PoolData storage slot = _poolRegistry.getData(pid);
     if (!slot.used) revert UnknownPool();
     return (slot.baseId, slot.limitId);
   }
@@ -320,15 +315,14 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
 
   /// @inheritdoc IAegisDFF
   function seedPool(PoolId pid, uint256 agAmount) external override onlyOwner nonReentrant returns (uint256 tokenId) {
-    AegisDFFStorage.Layout storage stor = _layout();
-    AegisTypes.PoolSlot storage slot = stor.pools[pid];
+    AegisTypes.PoolData storage slot = _poolRegistry.getData(pid);
     if (!slot.used) revert UnknownPool();
 
     // Check pool is registered and has no existing positions
     if (slot.baseId != 0 || slot.limitId != 0) revert ActivePositions();
 
     // Enforce TWAP guard to prevent seeding at manipulated prices
-    AegisDFFTwapGuard.enforceRebalanceTwapGuard(POOL_MANAGER, stor, pid, slot);
+    AegisDFFTwapGuard.enforceRebalanceTwapGuard(POOL_MANAGER, _rebalanceTwapPeriod, _rebalanceTwapMaxTicks, pid, slot);
 
     // Get current pool state
     (uint160 sqrtPriceX96, int24 tick,,) = StateLibrary.getSlot0(POOL_MANAGER, pid);
@@ -382,8 +376,7 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
 
   /// @inheritdoc IAegisDFF
   function seedPoolFromPosition(PoolId pid, uint256 tokenId) external override onlyOwner nonReentrant {
-    AegisDFFStorage.Layout storage stor = _layout();
-    AegisTypes.PoolSlot storage slot = stor.pools[pid];
+    AegisTypes.PoolData storage slot = _poolRegistry.getData(pid);
     if (!slot.used) revert UnknownPool();
     // Check pool has no existing positions
     if (slot.baseId != 0 || slot.limitId != 0) revert ActivePositions();
@@ -417,14 +410,17 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
     rebalanceCheck(pid)
     returns (uint128 baseLiquidity, uint128 limitLiquidity)
   {
+    AegisTypes.PoolData storage slot = _poolRegistry.getData(pid);
+
     // Rebalance via library (0, 0 for both means full range base with auto-tail limit)
     (baseLiquidity, limitLiquidity) = AegisDFFPositionLib.rebalanceVault(
       POOL_MANAGER,
       POSITION_MANAGER,
       PERMIT2,
       AEGIS_ROUTER,
-      asset(),
+      Currency.wrap(asset()),
       pid,
+      slot,
       0, // baseLower (0 = full range)
       0, // baseUpper (0 = full range)
       0, // limitLower (0 = auto-calculate tail)
@@ -442,9 +438,21 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
     rebalanceCheck(pid)
     returns (uint128 baseLiquidity, uint128 limitLiquidity)
   {
+    AegisTypes.PoolData storage slot = _poolRegistry.getData(pid);
+
     // Rebalance via library with custom range (0, 0 for limit = auto-calculate tail)
     (baseLiquidity, limitLiquidity) = AegisDFFPositionLib.rebalanceVault(
-      POOL_MANAGER, POSITION_MANAGER, PERMIT2, AEGIS_ROUTER, asset(), pid, baseLower, baseUpper, limitLower, limitUpper
+      POOL_MANAGER,
+      POSITION_MANAGER,
+      PERMIT2,
+      AEGIS_ROUTER,
+      Currency.wrap(asset()),
+      pid,
+      slot,
+      baseLower,
+      baseUpper,
+      limitLower,
+      limitUpper
     );
 
     emit Rebalanced(pid, baseLiquidity, limitLiquidity);
@@ -452,8 +460,7 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
 
   /// @inheritdoc IAegisDFF
   function collectFees(PoolId pid) external override onlyOwner returns (uint256 amountToken0, uint256 amountToken1) {
-    AegisDFFStorage.Layout storage stor = _layout();
-    AegisTypes.PoolSlot storage slot = stor.pools[pid];
+    AegisTypes.PoolData storage slot = _poolRegistry.getData(pid);
     if (!slot.used) revert UnknownPool();
 
     Currency currency0 = slot.key.currency0;
@@ -489,17 +496,16 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
   ) external override onlyOwner rebalanceCheck(v1PoolId) returns (uint128 baseLiquidity, uint128 limitLiquidity) {
     // ========== VALIDATION PHASE ==========
 
-    AegisDFFStorage.Layout storage stor = _layout();
-    AegisTypes.PoolSlot storage v1Slot = stor.pools[v1PoolId];
+    AegisTypes.PoolData storage v1Slot = _poolRegistry.getData(v1PoolId);
 
     // Validate V1 pool variant
     if (v1Slot.variant != AegisTypes.HookVariant.V1) revert InvalidHookVariant();
 
     // Validate V2 pool key is for a V2 hook and isnt stored already
-    if (stor.pools[v2PoolKey.toId()].used) revert PoolAlreadyExists();
-    AegisDFFStorage.HookConfig memory v2Config = stor.hookConfigs[v2PoolKey.hooks];
-    if (v2Config.variant == AegisTypes.HookVariant.None) revert HookNotAllowed();
-    if (v2Config.variant != AegisTypes.HookVariant.V2) revert InvalidHookVariant();
+    if (_poolRegistry.isActive(v2PoolKey.toId())) revert PoolAlreadyExists();
+    AegisTypes.HookVariant v2Variant = _hookVariants[v2PoolKey.hooks];
+    if (v2Variant == AegisTypes.HookVariant.None) revert HookNotAllowed();
+    if (v2Variant != AegisTypes.HookVariant.V2) revert InvalidHookVariant();
 
     // Ensure both pools use the same currency pair
     Currency assetCurrency = Currency.wrap(asset());
@@ -526,32 +532,24 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
     // ========== REGISTRY UPDATE PHASE ==========
 
     // Remove V1 pool from vault registry
-    uint8 v1Idx = _removePool(stor, v1PoolId);
+    uint8 v1Idx = _removePool(v1PoolId);
 
-    // Add V2 pool to vault registry (with empty positions initially)
-    PoolId v2PoolId = v2PoolKey.toId();
+    // Add V2 pool to vault registry
+    PoolId v2PoolId;
+    uint8 v2Idx;
+    (v2PoolId, v2Idx) = _poolRegistry.add(v2PoolKey, AegisTypes.HookVariant.V2);
 
-    if (stor.poolCount >= MAX_POOLS) revert MaxPoolsExceeded();
-
-    uint8 v2Idx = stor.poolCount;
-    stor.poolIds[v2Idx] = v2PoolId;
-    stor.poolIndex[v2PoolId] = v2Idx;
-    stor.poolCount = v2Idx + 1;
-
-    stor.pools[v2PoolId] = AegisTypes.PoolSlot({
-      used: true,
-      variant: AegisTypes.HookVariant.V2,
-      key: v2PoolKey,
-      baseId: baseTokenId, // Transferred from V1
-      limitId: limitTokenId // Transferred from V1
-    });
-
-    AegisTypes.PoolSlot storage v2Slot = stor.pools[v2PoolId];
+    // Get the newly added pool slot and update positions
+    AegisTypes.PoolData storage v2Slot = _poolRegistry.getData(v2PoolId);
+    v2Slot.baseId = baseTokenId; // Transferred from V1
+    v2Slot.limitId = limitTokenId; // Transferred from V1
 
     // ========== REDEPLOYMENT PHASE ==========
 
     // Enforce TWAP guard on destination pool before redeployment
-    AegisDFFTwapGuard.enforceRebalanceTwapGuard(POOL_MANAGER, stor, v2PoolId, v2Slot);
+    AegisDFFTwapGuard.enforceRebalanceTwapGuard(
+      POOL_MANAGER, _rebalanceTwapPeriod, _rebalanceTwapMaxTicks, v2PoolId, v2Slot
+    );
 
     // Rebalance V2 pool: pulls transferred V1 positions and redeploys to V2
     (baseLiquidity, limitLiquidity) = AegisDFFPositionLib.rebalanceVault(
@@ -559,8 +557,9 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
       POSITION_MANAGER,
       PERMIT2,
       AEGIS_ROUTER,
-      Currency.unwrap(assetCurrency),
+      assetCurrency,
       v2PoolId,
+      v2Slot,
       0, // baseLower (0 = full range)
       0, // baseUpper (0 = full range)
       0, // limitLower (0 = auto-calculate tail)
@@ -584,19 +583,18 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
 
   /// @inheritdoc IAegisDFF
   function dismantlePositions(PoolId pid) external override onlyOwner {
-    AegisDFFStorage.Layout storage stor = _layout();
-    AegisTypes.PoolSlot storage slot = stor.pools[pid];
+    AegisTypes.PoolData storage slot = _poolRegistry.getData(pid);
     if (!slot.used) revert UnknownPool();
 
     // Pull base position if exists
     if (slot.baseId != 0) {
-      AegisDFFPositionLib.pullPosition(POSITION_MANAGER, pid, slot.baseId);
+      AegisDFFPositionLib.pullPosition(POSITION_MANAGER, slot, slot.baseId);
       slot.baseId = 0;
     }
 
     // Pull limit position if exists
     if (slot.limitId != 0) {
-      AegisDFFPositionLib.pullPosition(POSITION_MANAGER, pid, slot.limitId);
+      AegisDFFPositionLib.pullPosition(POSITION_MANAGER, slot, slot.limitId);
       slot.limitId = 0;
     }
   }
@@ -608,7 +606,7 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
     external
     override
     nonReentrant
-    returns (address[] memory tokens, uint256[] memory amounts)
+    returns (Currency[] memory tokens, uint256[] memory amounts)
   {
     // No TWAP guard - user provides own slippage protection via minAmountsOut
     if (receiver == address(0)) revert InvalidReceiver();
@@ -620,7 +618,7 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
     uint256 supply = totalSupply();
     uint256 netBps = MAX_BPS - POSITIONS_FEE_BPS;
     AegisDFFRedeemLib.RedeemContext memory ctx = _buildRedeemContextV2(receiver, owner, shares, supply, netBps);
-    (tokens, amounts) = AegisDFFRedeemLib.redeemFromPositions(ctx);
+    (tokens, amounts) = AegisDFFRedeemLib.redeemFromPositions(ctx, _poolRegistry);
 
     // Verify slippage protection
     if (minAmountsOut.length > 0 && tokens.length != minAmountsOut.length) {
@@ -653,7 +651,9 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
     returns (uint256 assets)
   {
     // Enforce TWAP guard to prevent price manipulation
-    AegisDFFTwapGuard.enforceRedeemTwapGuard(POOL_MANAGER, _layout());
+    AegisDFFTwapGuard.enforceRedeemTwapGuard(
+      POOL_MANAGER, _poolRegistry, _redeemTwapPeriod, _redeemAuxTwapPeriod, _redeemTwapMaxTicks
+    );
 
     assets = _redeemToAg(shares, receiver, owner);
   }
@@ -687,7 +687,7 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
     uint256 supply = totalSupply();
     uint256 netBps = MAX_BPS - OTHER_FEE_BPS;
     AegisDFFRedeemLib.RedeemContext memory ctx = _buildRedeemContextV2(receiver, owner, shares, supply, netBps);
-    outputAmount = AegisDFFRedeemLib.redeemToOther(ctx, Currency.wrap(targetCurrency));
+    outputAmount = AegisDFFRedeemLib.redeemToOther(ctx, Currency.wrap(targetCurrency), _poolRegistry);
 
     // Verify slippage protection
     if (outputAmount < minAmountOut) {
@@ -703,7 +703,9 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
 
   /// @inheritdoc IAegisDFF
   function totalAssets() public view override(ERC4626, IAegisDFF) returns (uint256) {
-    return AegisDFFAssetLib.computeTotalAssets(asset(), POOL_MANAGER, POSITION_MANAGER, address(AEGIS_ENGINE));
+    return AegisDFFAssetLib.computeTotalAssets(
+      Currency.wrap(asset()), POOL_MANAGER, POSITION_MANAGER, address(AEGIS_ENGINE), _poolRegistry
+    );
   }
 
   /// @inheritdoc IAegisDFF
@@ -716,7 +718,9 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
     if (assets == 0) revert ZeroAssets();
 
     // Enforce TWAP guard to prevent price manipulation
-    AegisDFFTwapGuard.enforceRedeemTwapGuard(POOL_MANAGER, _layout());
+    AegisDFFTwapGuard.enforceRedeemTwapGuard(
+      POOL_MANAGER, _poolRegistry, _redeemTwapPeriod, _redeemAuxTwapPeriod, _redeemTwapMaxTicks
+    );
 
     // Calculate shares proportionally to total assets
     uint256 supply = totalSupply();
@@ -755,7 +759,7 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
     uint256 netBps = MAX_BPS;
     AegisDFFRedeemLib.RedeemContext memory ctx = _buildRedeemContextV2(receiver, owner, shares, supply, netBps);
 
-    uint256 agFromPools = AegisDFFRedeemLib.redeemToAsset(ctx);
+    uint256 agFromPools = AegisDFFRedeemLib.redeemToAsset(ctx, _poolRegistry);
     assets = agFromPools;
 
     _burn(owner, shares);
@@ -794,7 +798,7 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
     // Validate the NFT is for a registered pool
     (PoolKey memory nftKey,) = POSITION_MANAGER.getPoolAndPositionInfo(tokenId);
     PoolId pid = nftKey.toId();
-    if (!_layout().pools[pid].used) revert UnknownPool();
+    if (!_poolRegistry.isActive(pid)) revert UnknownPool();
 
     return IERC721Receiver.onERC721Received.selector;
   }
@@ -817,9 +821,9 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
     ctx.netBps = netBps;
   }
 
-  function _removePool(AegisDFFStorage.Layout storage stor, PoolId pid) private returns (uint8 idx) {
+  function _removePool(PoolId pid) private returns (uint8 idx) {
     // Lookup and guard against unknown pool IDs
-    AegisTypes.PoolSlot storage slot = stor.pools[pid];
+    AegisTypes.PoolData storage slot = _poolRegistry.getData(pid);
     if (!slot.used) revert UnknownPool();
 
     // Reject if either the base or limit position still exists
@@ -831,23 +835,7 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
       if (shareBalance != 0) revert ActivePositions();
     }
 
-    // Remove the pool ID from the packed array using swap-and-pop.
-    idx = stor.poolIndex[pid];
-    uint8 last = stor.poolCount - 1;
-    if (idx != last) {
-      PoolId tail = stor.poolIds[last];
-      stor.poolIds[idx] = tail;
-      stor.poolIndex[tail] = idx;
-    }
-    stor.poolIds[last] = PoolId.wrap(bytes32(0));
-    stor.poolCount = last;
-
-    // Clear index and slot storage to release gas refunds and mark the pool unused.
-    delete stor.poolIndex[pid];
-    delete stor.pools[pid];
-  }
-
-  function _layout() private pure returns (AegisDFFStorage.Layout storage stor) {
-    return AegisDFFStorage.layout();
+    // Remove via registry library
+    idx = _poolRegistry.remove(pid);
   }
 }

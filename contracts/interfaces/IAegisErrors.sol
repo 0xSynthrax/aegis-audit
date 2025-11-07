@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.25;
 
+import { Currency } from "@uniswap/v4-core/src/types/Currency.sol";
+
 interface IAegisErrors {
   error InvalidStart();
   error NullAddress();
@@ -40,7 +42,7 @@ interface IAegisErrors {
   error OracleUnavailable();
   error PoolNotInitialized();
   error InvalidMigration();
-  error RedemptionRouteMissing(address token);
+  error RedemptionRouteMissing(Currency token);
   error RedeemAmountTooLarge();
   error InsufficientLiquidity();
 }

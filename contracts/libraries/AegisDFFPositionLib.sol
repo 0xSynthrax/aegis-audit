@@ -16,7 +16,6 @@ import { TickMath } from "@uniswap/v4-core/src/libraries/TickMath.sol";
 import { StateLibrary } from "@uniswap/v4-core/src/libraries/StateLibrary.sol";
 
 import { AegisTypes } from "./AegisTypes.sol";
-import { AegisDFFStorage } from "./AegisDFFStorage.sol";
 import { IAegisErrors } from "../interfaces/IAegisErrors.sol";
 import { IAegisRouterV1 } from "@solo-labs/aegis-engine/contracts/interfaces/IAegisRouterV1.sol";
 import { AegisRouterActions } from "@solo-labs/aegis-engine/contracts/libraries/router/AegisRouterActions.sol";
@@ -34,7 +33,7 @@ library AegisDFFPositionLib {
     IAllowanceTransfer permit2;
     IPoolManager poolManager;
     IAegisRouterV1 aegisRouter;
-    address agToken;
+    Currency agToken;
     uint160 sqrtPriceX96;
     int24 currentTick;
     bool agIsToken0;
@@ -97,7 +96,7 @@ library AegisDFFPositionLib {
   /// @return liquidityMinted The actual liquidity minted
   function _mintPositionAndStore(
     RebalanceContext memory ctx,
-    AegisTypes.PoolSlot storage slot,
+    AegisTypes.PoolData storage slot,
     int24 tickLower,
     int24 tickUpper,
     uint128 liquidity,
@@ -197,14 +196,13 @@ library AegisDFFPositionLib {
 
   /// @notice Pulls liquidity from a position and burns the NFT
   /// @param positionManager The position manager
-  /// @param pid The pool id linked to the slot
+  /// @param slot The pool slot containing the pool key
   /// @param tokenId The position tokenId to pull
-  function pullPosition(IPositionManager positionManager, PoolId pid, uint256 tokenId) external {
-    AegisTypes.PoolSlot storage slot = AegisDFFStorage.layout().pools[pid];
+  function pullPosition(IPositionManager positionManager, AegisTypes.PoolData storage slot, uint256 tokenId) external {
     _pullPosition(positionManager, slot, tokenId);
   }
 
-  function _pullPosition(IPositionManager positionManager, AegisTypes.PoolSlot storage slot, uint256 tokenId) private {
+  function _pullPosition(IPositionManager positionManager, AegisTypes.PoolData storage slot, uint256 tokenId) private {
     // Get position liquidity
     uint128 liquidity = positionManager.getPositionLiquidity(tokenId);
     if (liquidity == 0) return;
@@ -382,7 +380,7 @@ library AegisDFFPositionLib {
   /// @return limitLiquidity Liquidity minted in limit position
   function rebalanceEnginePositions(
     RebalanceContext memory ctx,
-    AegisTypes.PoolSlot storage slot,
+    AegisTypes.PoolData storage slot,
     PoolId pid,
     int24 baseLower,
     int24 baseUpper,
@@ -395,7 +393,7 @@ library AegisDFFPositionLib {
     if (agBudget > 0 && otherBudget > 0) {
       Currency currency0 = slot.key.currency0;
       Currency currency1 = slot.key.currency1;
-      bool agIsToken0 = Currency.unwrap(currency0) == ctx.agToken;
+      bool agIsToken0 = currency0 == ctx.agToken;
 
       // Calculate full range liquidity
       uint160 sqrtLower = TickMath.getSqrtPriceAtTick(baseLower);
@@ -453,7 +451,7 @@ library AegisDFFPositionLib {
   /// @return limitLiquidity Liquidity minted in limit position
   function rebalanceDFMPositions(
     RebalanceContext memory ctx,
-    AegisTypes.PoolSlot storage slot,
+    AegisTypes.PoolData storage slot,
     int24 baseLower,
     int24 baseUpper,
     uint256 agBudget,
@@ -544,14 +542,14 @@ library AegisDFFPositionLib {
     IPositionManager positionManager,
     IAllowanceTransfer permit2,
     IAegisRouterV1 aegisRouter,
-    address agToken,
+    Currency agToken,
     PoolId pid,
+    AegisTypes.PoolData storage slot,
     int24 baseLower,
     int24 baseUpper,
     int24 limitLower,
     int24 limitUpper
   ) external returns (uint128 baseLiquidity, uint128 limitLiquidity) {
-    AegisTypes.PoolSlot storage slot = AegisDFFStorage.layout().pools[pid];
     return _rebalanceVault(
       poolManager,
       positionManager,
@@ -567,14 +565,13 @@ library AegisDFFPositionLib {
     );
   }
 
-  // FIXME: let's accept Currency for agToken here
   function _rebalanceVault(
     IPoolManager poolManager,
     IPositionManager positionManager,
     IAllowanceTransfer permit2,
     IAegisRouterV1 aegisRouter,
-    address agToken,
-    AegisTypes.PoolSlot storage slot,
+    Currency agToken,
+    AegisTypes.PoolData storage slot,
     PoolId pid,
     int24 baseLower,
     int24 baseUpper,
@@ -591,12 +588,12 @@ library AegisDFFPositionLib {
 
     Currency currency0 = slot.key.currency0;
     Currency currency1 = slot.key.currency1;
-    bool agIsToken0 = Currency.unwrap(currency0) == agToken;
-    address otherToken = agIsToken0 ? Currency.unwrap(currency1) : Currency.unwrap(currency0);
+    bool agIsToken0 = currency0 == agToken;
+    Currency otherToken = agIsToken0 ? currency1 : currency0;
 
     // Snapshot AG balance so we only redeploy tokens liberated from existing positions
-    uint256 agBefore = Currency.wrap(agToken).balanceOfSelf();
-    uint256 otherBefore = Currency.wrap(otherToken).balanceOfSelf();
+    uint256 agBefore = agToken.balanceOfSelf();
+    uint256 otherBefore = otherToken.balanceOfSelf();
 
     // Pull existing positions first (collects both principal + fees)
     if (slot.baseId != 0) {
@@ -610,8 +607,8 @@ library AegisDFFPositionLib {
 
     // Calculate budgets after pulling positions (includes principal + fees for redeployment)
     // otherBudget is allowed to consume the full balance since we will only have one pool per token pairing.
-    uint256 agBudget = Currency.wrap(agToken).balanceOfSelf() - agBefore;
-    uint256 otherBudget = Currency.wrap(otherToken).balanceOfSelf();
+    uint256 agBudget = agToken.balanceOfSelf() - agBefore;
+    uint256 otherBudget = otherToken.balanceOfSelf();
 
     // Build context
     RebalanceContext memory ctx = RebalanceContext({
@@ -643,7 +640,7 @@ library AegisDFFPositionLib {
   /// @return limitLiquidity Liquidity minted in limit position
   function _rebalanceVaultInternal(
     RebalanceContext memory ctx,
-    AegisTypes.PoolSlot storage slot,
+    AegisTypes.PoolData storage slot,
     PoolId pid,
     int24 baseLower,
     int24 baseUpper,
@@ -680,7 +677,7 @@ library AegisDFFPositionLib {
   /// @return limitLiquidity Liquidity minted
   function _createAutoTailPosition(
     RebalanceContext memory ctx,
-    AegisTypes.PoolSlot storage slot,
+    AegisTypes.PoolData storage slot,
     uint256 agBudget,
     uint256 otherBudget
   ) private returns (uint128 limitLiquidity) {
@@ -770,13 +767,13 @@ library AegisDFFPositionLib {
     batches[0] = IAegisRouterV1.ExecutionBatch({ requiresV4Unlock: true, actions: actions, params: params });
 
     // Track balances
-    uint256 bal0Before = IERC20(Currency.unwrap(currency0)).balanceOf(address(this));
-    uint256 bal1Before = IERC20(Currency.unwrap(currency1)).balanceOf(address(this));
+    uint256 bal0Before = currency0.balanceOfSelf();
+    uint256 bal1Before = currency1.balanceOfSelf();
 
     ctx.aegisRouter.execute(batches, block.timestamp + 1);
 
-    uint256 spent0 = bal0Before - IERC20(Currency.unwrap(currency0)).balanceOf(address(this));
-    uint256 spent1 = bal1Before - IERC20(Currency.unwrap(currency1)).balanceOf(address(this));
+    uint256 spent0 = bal0Before - currency0.balanceOfSelf();
+    uint256 spent1 = bal1Before - currency1.balanceOfSelf();
 
     agSpent = agIsToken0 ? spent0 : spent1;
     otherSpent = agIsToken0 ? spent1 : spent0;
