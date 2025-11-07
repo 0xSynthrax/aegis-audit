@@ -13,8 +13,8 @@ This document summarizes the expected behavior of the Dynamic Full Float (DFF) v
 
 ## Supporting Libraries and Storage
 
-- `contracts/libraries/AegisDFFStorage.sol` defines the storage slot, pool index bookkeeping, hook configuration records, and TWAP parameters that every vault action must read/write consistently.
-- `contracts/libraries/AegisDFFAssetLib.sol` computes vault net asset value by summing idle AG, non-AG balances converted via price ratios, NFT liquidity, and proportional Engine shares; inaccuracies here would mis-price shares and redemptions.
+- `contracts/libraries/PoolRegistry.sol` defines the storage slot and pool index bookkeeping records that every vault action must read/write consistently.
+- `contracts/libraries/AegisDFFAssetLib.sol` computes vault net asset value by summing idle AG, non-AG balances converted via price ratios, NFT liquidity, and proportional Engine shares; inaccuracies here would mis-price totalAssets.
 - `contracts/libraries/AegisDFFPositionLib.sol` owns all logic for minting, decreasing, burning, and rebalancing Uniswap v4 NFT positions; it must respect Permit2 approvals and avoid leaving tokens stranded.
 - `contracts/libraries/AegisDFFRedeemLib.sol` centralizes redemption fee accounting, token collection, Permit2 approval checks, Universal Router swaps, and per-token slippage validation for every exit path.
 - `contracts/libraries/AegisDFFTwapGuard.sol` enforces volatility checks using either DFM or Engine oracle sources before allowing rebalances, migrations, or redemptions that could be manipulated by spot price spikes.
