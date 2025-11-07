@@ -374,9 +374,8 @@ library AegisDFFRedeemLib {
       address addr1 = Currency.unwrap(token1);
       address addrCurrency = Currency.unwrap(currency);
       address addrAg = Currency.unwrap(agToken);
-      
-      if ((addr0 == addrCurrency && addr1 == addrAg) || 
-          (addr1 == addrCurrency && addr0 == addrAg)) {
+
+      if ((addr0 == addrCurrency && addr1 == addrAg) || (addr1 == addrCurrency && addr0 == addrAg)) {
         poolKey = slot.key;
         zeroForOneToAg = (addr0 == addrCurrency && addr1 == addrAg);
         return (poolKey, zeroForOneToAg);

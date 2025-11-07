@@ -76,7 +76,9 @@ library AegisDFFPositionLib {
     actions[2] = bytes1(uint8(Actions.CLOSE_CURRENCY));
 
     bytes[] memory params = new bytes[](3);
-    params[0] = abi.encode(poolKey, tickLower, tickUpper, liquidity, uint128(amount0Max), uint128(amount1Max), address(this), bytes(""));
+    params[0] = abi.encode(
+      poolKey, tickLower, tickUpper, liquidity, uint128(amount0Max), uint128(amount1Max), address(this), bytes("")
+    );
     params[1] = abi.encode(poolKey.currency0);
     params[2] = abi.encode(poolKey.currency1);
 
@@ -88,7 +90,7 @@ library AegisDFFPositionLib {
   /// @param ctx Rebalance context
   /// @param slot Pool slot storage
   /// @param tickLower Lower tick
-  /// @param tickUpper Upper tick  
+  /// @param tickUpper Upper tick
   /// @param liquidity Liquidity amount
   /// @param isBase Whether this is a base position (true) or limit position (false)
   /// @return tokenId The minted tokenId
@@ -197,24 +199,16 @@ library AegisDFFPositionLib {
   /// @param positionManager The position manager
   /// @param pid The pool id linked to the slot
   /// @param tokenId The position tokenId to pull
-  function pullPosition(
-    IPositionManager positionManager,
-    PoolId pid,
-    uint256 tokenId
-  ) external {
+  function pullPosition(IPositionManager positionManager, PoolId pid, uint256 tokenId) external {
     AegisTypes.PoolSlot storage slot = AegisDFFStorage.layout().pools[pid];
     _pullPosition(positionManager, slot, tokenId);
   }
 
-  function _pullPosition(
-    IPositionManager positionManager,
-    AegisTypes.PoolSlot storage slot,
-    uint256 tokenId
-  ) private {
+  function _pullPosition(IPositionManager positionManager, AegisTypes.PoolSlot storage slot, uint256 tokenId) private {
     // Get position liquidity
     uint128 liquidity = positionManager.getPositionLiquidity(tokenId);
     if (liquidity == 0) return;
-    
+
     // Decrease position and burn NFT
     _decreasePosition(positionManager, slot.key, tokenId, liquidity, 0, 0, true);
   }
@@ -331,12 +325,11 @@ library AegisDFFPositionLib {
   /// @param liquidity The liquidity amount
   /// @return amount0 Amount of token0
   /// @return amount1 Amount of token1
-  function getAmountsForLiquidity(
-    uint160 sqrtPriceX96,
-    int24 tickLower,
-    int24 tickUpper,
-    uint128 liquidity
-  ) internal pure returns (uint256 amount0, uint256 amount1) {
+  function getAmountsForLiquidity(uint160 sqrtPriceX96, int24 tickLower, int24 tickUpper, uint128 liquidity)
+    internal
+    pure
+    returns (uint256 amount0, uint256 amount1)
+  {
     uint160 sqrtLower = TickMath.getSqrtPriceAtTick(tickLower);
     uint160 sqrtUpper = TickMath.getSqrtPriceAtTick(tickUpper);
 
@@ -351,7 +344,7 @@ library AegisDFFPositionLib {
   function alignTickToSpacing(int24 tick, int24 spacing, bool roundUp) internal pure returns (int24) {
     int24 remainder = tick % spacing;
     if (remainder == 0) return tick;
-    
+
     if (roundUp) {
       // Round towards positive infinity (away from negative)
       if (tick < 0) {
@@ -403,22 +396,18 @@ library AegisDFFPositionLib {
       Currency currency0 = slot.key.currency0;
       Currency currency1 = slot.key.currency1;
       bool agIsToken0 = Currency.unwrap(currency0) == ctx.agToken;
-      
+
       // Calculate full range liquidity
       uint160 sqrtLower = TickMath.getSqrtPriceAtTick(baseLower);
       uint160 sqrtUpper = TickMath.getSqrtPriceAtTick(baseUpper);
-      
+
       uint256 amount0Desired = agIsToken0 ? agBudget : otherBudget;
       uint256 amount1Desired = agIsToken0 ? otherBudget : agBudget;
-      
+
       uint128 liquidityDelta = LiquidityAmounts.getLiquidityForAmounts(
-        ctx.sqrtPriceX96,
-        sqrtLower,
-        sqrtUpper,
-        amount0Desired,
-        amount1Desired
+        ctx.sqrtPriceX96, sqrtLower, sqrtUpper, amount0Desired, amount1Desired
       );
-      
+
       if (liquidityDelta > 0) {
         (uint256 agSpent, uint256 otherSpent) = _executeEngineDeposit(
           ctx, pid, currency0, currency1, agIsToken0, liquidityDelta, amount0Desired, amount1Desired
@@ -428,7 +417,7 @@ library AegisDFFPositionLib {
         otherBudget = otherSpent >= otherBudget ? 0 : otherBudget - otherSpent;
       }
     }
-    
+
     // Create tail position with any remaining tokens
     if (agBudget > 0 || otherBudget > 0) {
       if (limitLower == 0 && limitUpper == 0) {
@@ -461,7 +450,7 @@ library AegisDFFPositionLib {
   /// @param agBudget AG token budget
   /// @param otherBudget Other token budget
   /// @return baseLiquidity Liquidity minted in base position
-  /// @return limitLiquidity Liquidity minted in limit position  
+  /// @return limitLiquidity Liquidity minted in limit position
   function rebalanceDFMPositions(
     RebalanceContext memory ctx,
     AegisTypes.PoolSlot storage slot,
@@ -486,7 +475,7 @@ library AegisDFFPositionLib {
 
       if (baseLiq > 0) {
         (, baseLiquidity) = _mintPositionAndStore(ctx, slot, baseLower, baseUpper, baseLiq, true);
-        
+
         // Update budgets
         (uint256 amount0Needed, uint256 amount1Needed) =
           getAmountsForLiquidity(ctx.sqrtPriceX96, baseLower, baseUpper, baseLiq);
@@ -595,7 +584,7 @@ library AegisDFFPositionLib {
     if (baseLower == 0 && baseUpper == 0) {
       (baseLower, baseUpper) = getFullRangeTicks(slot.key.tickSpacing);
     }
-    
+
     (uint160 sqrtPriceX96, int24 tick,,) = StateLibrary.getSlot0(poolManager, pid);
     if (sqrtPriceX96 == 0) revert IAegisErrors.PoolNotInitialized();
 
@@ -671,28 +660,12 @@ library AegisDFFPositionLib {
 
     // Handle Engine pools (V2 variant)
     if (slot.variant == AegisTypes.HookVariant.V2) {
-      (baseLiquidity, limitLiquidity) = rebalanceEnginePositions(
-        ctx,
-        slot,
-        pid,
-        baseLower,
-        baseUpper,
-        limitLower,
-        limitUpper,
-        agBudget,
-        otherBudget
-      );
-    } 
+      (baseLiquidity, limitLiquidity) =
+        rebalanceEnginePositions(ctx, slot, pid, baseLower, baseUpper, limitLower, limitUpper, agBudget, otherBudget);
+    }
     // Handle DFM pools
     else {
-      (baseLiquidity, limitLiquidity) = rebalanceDFMPositions(
-        ctx,        
-        slot,
-        baseLower,
-        baseUpper,
-        agBudget,
-        otherBudget
-      );
+      (baseLiquidity, limitLiquidity) = rebalanceDFMPositions(ctx, slot, baseLower, baseUpper, agBudget, otherBudget);
     }
 
     return (baseLiquidity, limitLiquidity);
@@ -712,11 +685,11 @@ library AegisDFFPositionLib {
   ) private returns (uint128 limitLiquidity) {
     int24 tickSpacing = slot.key.tickSpacing;
     (int24 fullRangeLower, int24 fullRangeUpper) = getFullRangeTicks(tickSpacing);
-    
+
     int24 limitLower;
     int24 limitUpper;
     uint128 limitLiq;
-    
+
     if (agBudget > 0) {
       if (ctx.agIsToken0) {
         limitLower = ((ctx.currentTick / tickSpacing) + 1) * tickSpacing;
@@ -776,7 +749,14 @@ library AegisDFFPositionLib {
     actions[2] = bytes1(uint8(AegisRouterActions.CLOSE_AE));
 
     bytes[] memory params = new bytes[](3);
-    params[0] = abi.encode(pid, int128(int256(uint256(liquidityDelta))), address(this), uint256(0), uint128(amount0Desired), uint128(amount1Desired));
+    params[0] = abi.encode(
+      pid,
+      int128(int256(uint256(liquidityDelta))),
+      address(this),
+      uint256(0),
+      uint128(amount0Desired),
+      uint128(amount1Desired)
+    );
     params[1] = abi.encode(currency0);
     params[2] = abi.encode(currency1);
 
@@ -795,6 +775,5 @@ library AegisDFFPositionLib {
     agSpent = agIsToken0 ? spent0 : spent1;
     otherSpent = agIsToken0 ? spent1 : spent0;
   }
-
 }
 

@@ -38,7 +38,14 @@ import { AegisDFFAssetLib } from "./libraries/AegisDFFAssetLib.sol";
 import { AegisDFFTwapGuard } from "./libraries/AegisDFFTwapGuard.sol";
 import { IUniversalRouter } from "./interfaces/external/IUniversalRouter.sol";
 
-import { MAX_POOLS, MAX_BPS, POSITIONS_FEE_BPS, OTHER_FEE_BPS, MAX_TWAP_PERIOD, MAX_TICK_DEVIATION } from "./libraries/Constants.sol";
+import {
+  MAX_POOLS,
+  MAX_BPS,
+  POSITIONS_FEE_BPS,
+  OTHER_FEE_BPS,
+  MAX_TWAP_PERIOD,
+  MAX_TICK_DEVIATION
+} from "./libraries/Constants.sol";
 
 /// @title AegisDFF
 /// @notice Vault that manages Uniswap v4 positions via PositionManager NFTs
@@ -98,11 +105,11 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
 
   modifier rebalanceCheck(PoolId pid) {
     if (block.timestamp < REBALANCE_START) revert RebalanceNotStarted();
-    
+
     AegisDFFStorage.Layout storage stor = _layout();
     AegisTypes.PoolSlot storage slot = stor.pools[pid];
     if (!slot.used) revert UnknownPool();
-    
+
     AegisDFFTwapGuard.enforceRebalanceTwapGuard(POOL_MANAGER, stor, pid, slot);
     _;
   }
@@ -130,12 +137,7 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
   }
 
   /// @inheritdoc IAegisDFF
-  function hookConfigs(address hook)
-    public
-    view
-    override
-    returns (AegisTypes.HookVariant variant, address engine)
-  {
+  function hookConfigs(address hook) public view override returns (AegisTypes.HookVariant variant, address engine) {
     AegisDFFStorage.HookConfig storage cfg = _layout().hookConfigs[hook];
     // For V2 hooks, return the stored engine
     if (cfg.variant == AegisTypes.HookVariant.V2) {
@@ -149,13 +151,7 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
     external
     view
     override
-    returns (
-      AegisTypes.HookVariant variant,
-      PoolKey memory key,
-      address engine,
-      uint256 posBase,
-      uint256 posLimit
-    )
+    returns (AegisTypes.HookVariant variant, PoolKey memory key, address engine, uint256 posBase, uint256 posLimit)
   {
     AegisDFFStorage.Layout storage stor = _layout();
     AegisTypes.PoolSlot storage slot = stor.pools[pid];
@@ -198,7 +194,7 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
   function setAegisRouter(IAegisRouterV1 aegisRouter_) external override onlyOwner {
     if (address(aegisRouter_) == address(0)) revert NullAddress();
     AEGIS_ROUTER = aegisRouter_;
-    
+
     // Get and store the engine address
     IAegisEngine engine = aegisRouter_.AEGIS_ENGINE();
     if (address(engine) != address(0)) {
@@ -289,20 +285,13 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
     stor.poolIndex[pid] = idx;
     stor.poolCount = idx + 1;
 
-    stor.pools[pid] = AegisTypes.PoolSlot({
-      used: true,
-      variant: config.variant,
-      key: key,
-      posBase: 0,
-      posLimit: 0
-    });
+    stor.pools[pid] = AegisTypes.PoolSlot({ used: true, variant: config.variant, key: key, posBase: 0, posLimit: 0 });
 
     emit PoolAdded(pid, idx, key);
   }
 
   /// @inheritdoc IAegisDFF
   function removePool(PoolId pid) external override onlyOwner {
-    
     uint8 idx = _removePool(_layout(), pid);
     emit PoolRemoved(pid, idx);
   }
@@ -321,12 +310,7 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
   }
 
   /// @inheritdoc IAegisDFF
-  function getPoolPositions(PoolId pid)
-    external
-    view
-    override
-    returns (uint256 base, uint256 limit)
-  {
+  function getPoolPositions(PoolId pid) external view override returns (uint256 base, uint256 limit) {
     AegisDFFStorage.Layout storage stor = _layout();
     AegisTypes.PoolSlot storage slot = stor.pools[pid];
     if (!slot.used) revert UnknownPool();
@@ -504,7 +488,7 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
     uint128 minBaseLiquidity,
     uint128 minLimitLiquidity
   ) external override onlyOwner rebalanceCheck(v1PoolId) returns (uint128 baseLiquidity, uint128 limitLiquidity) {
-// ========== VALIDATION PHASE ==========
+    // ========== VALIDATION PHASE ==========
 
     AegisDFFStorage.Layout storage stor = _layout();
     AegisTypes.PoolSlot storage v1Slot = stor.pools[v1PoolId];
@@ -547,7 +531,7 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
 
     // Add V2 pool to vault registry (with empty positions initially)
     PoolId v2PoolId = v2PoolKey.toId();
-    
+
     if (stor.poolCount >= MAX_POOLS) revert MaxPoolsExceeded();
 
     uint8 v2Idx = stor.poolCount;

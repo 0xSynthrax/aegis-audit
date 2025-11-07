@@ -29,7 +29,8 @@ interface IAegisDFF {
 
   /// @notice Emitted when the vault seeds a pool by minting a new position.
   event PoolSeeded(
-    PoolId indexed poolId, uint256 agSpent, uint128 liquidity, int24 tickLower, int24 tickUpper, uint256 tokenId);
+    PoolId indexed poolId, uint256 agSpent, uint128 liquidity, int24 tickLower, int24 tickUpper, uint256 tokenId
+  );
 
   /// @notice Emitted when the vault seeds a pool using an existing NFT position.
   event PoolSeededFromNft(
@@ -79,12 +80,7 @@ interface IAegisDFF {
   event FeesCollected(PoolId indexed poolId, uint256 amountToken0, uint256 amountToken1);
 
   /// @notice Emitted when liquidity is migrated from a V1 pool to a V2 pool.
-  event PoolMigrated(
-    PoolId indexed v1PoolId,
-    PoolId indexed v2PoolId,
-    uint128 baseLiquidity,
-    uint128 limitLiquidity
-  );
+  event PoolMigrated(PoolId indexed v1PoolId, PoolId indexed v2PoolId, uint128 baseLiquidity, uint128 limitLiquidity);
 
   // -------------------------------------------------------------------------
   // Constant & immutable getters
@@ -137,10 +133,7 @@ interface IAegisDFF {
   /// @param hook Hook contract to inspect.
   /// @return variant Hook variant (None if not allowed, V1/V2 if allowed).
   /// @return engine Associated engine address for engine hooks.
-  function hookConfigs(address hook)
-    external
-    view
-    returns (AegisTypes.HookVariant variant, address engine);
+  function hookConfigs(address hook) external view returns (AegisTypes.HookVariant variant, address engine);
 
   /// @notice Returns complete pool information including variant, engine, and current NFT positions.
   /// @param pid Pool identifier to inspect.
@@ -152,22 +145,13 @@ interface IAegisDFF {
   function getPoolInfo(PoolId pid)
     external
     view
-    returns (
-      AegisTypes.HookVariant variant,
-      PoolKey memory key,
-      address engine,
-      uint256 posBase,
-      uint256 posLimit
-    );
+    returns (AegisTypes.HookVariant variant, PoolKey memory key, address engine, uint256 posBase, uint256 posLimit);
 
   /// @notice Returns the base and limit position information for a specific pool.
   /// @param pid Pool identifier to inspect.
   /// @return base Stored base position token ID.
   /// @return limit Stored limit position token ID.
-  function getPoolPositions(PoolId pid)
-    external
-    view
-    returns (uint256 base, uint256 limit);
+  function getPoolPositions(PoolId pid) external view returns (uint256 base, uint256 limit);
 
   /// @notice Checks if a pool is actively managed by the vault.
   /// @param pid Pool identifier to check.

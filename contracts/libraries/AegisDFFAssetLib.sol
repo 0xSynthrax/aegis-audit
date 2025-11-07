@@ -36,11 +36,12 @@ library AegisDFFAssetLib {
     address engine;
   }
 
-  function computeTotalAssets(address agToken, IPoolManager poolManager, IPositionManager positionManager, address engineAddr)
-    external
-    view
-    returns (uint256)
-  {
+  function computeTotalAssets(
+    address agToken,
+    IPoolManager poolManager,
+    IPositionManager positionManager,
+    address engineAddr
+  ) external view returns (uint256) {
     AegisDFFStorage.Layout storage stor = AegisDFFStorage.layout();
     uint8 n = stor.poolCount;
 
