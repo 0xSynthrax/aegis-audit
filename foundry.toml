@@ -75,3 +75,5 @@ permit2 = { version = "main", git = "https://github.com/Uniswap/permit2.git", br
 "@uniswap/universal-router" = { version = "main", git = "https://github.com/Uniswap/universal-router.git", branch = "main" }
 "@uniswap/v2-core" = { version = "1.0.1", git = "https://github.com/Uniswap/v2-core.git", tag = "v1.0.1" }
 "@uniswap/v3-core" = { version = "1.0.0", git = "https://github.com/Uniswap/v3-core.git", tag = "v1.0.0" }
+"@ethereum-optimism/optimism" = { version = "develop", git = "https://github.com/ethereum-optimism/optimism.git", branch = "develop" }
+"@solady" = { version = "0.0.245", git = "https://github.com/Vectorized/solady.git", tag = "v0.0.245" }
