@@ -210,7 +210,6 @@ library AegisDFFAssetLib {
     if (shareBalance == 0 || totalShares == 0) return 0;
 
     uint256 value = _v2LiquidityValue(slot, pid, ctx, sqrtPriceX96, agIsToken0, shareBalance, totalShares);
-    value += _v2IdleValue(slot, sqrtPriceX96, agIsToken0, shareBalance, totalShares, ctx.engine);
     return value;
   }
 
@@ -236,27 +235,6 @@ library AegisDFFAssetLib {
     return _tokenPairToAg(amount0, amount1, sqrtPriceX96, agIsToken0);
   }
 
-  function _v2IdleValue(
-    AegisTypes.PoolData storage slot,
-    uint160 sqrtPriceX96,
-    bool agIsToken0,
-    uint256 shareBalance,
-    uint256 totalShares,
-    IAegisEngine engine
-  ) private view returns (uint256) {
-    uint256 idle0 = slot.key.currency0.balanceOf(address(engine));
-    if (idle0 != 0) {
-      idle0 = FullMath.mulDiv(idle0, shareBalance, totalShares);
-    }
-
-    uint256 idle1 = slot.key.currency1.balanceOf(address(engine));
-    if (idle1 != 0) {
-      idle1 = FullMath.mulDiv(idle1, shareBalance, totalShares);
-    }
-
-    if (idle0 == 0 && idle1 == 0) return 0;
-    return _tokenPairToAg(idle0, idle1, sqrtPriceX96, agIsToken0);
-  }
 
   function _v2TotalLiquidity(PoolId pid, V2Context memory ctx)
     private
