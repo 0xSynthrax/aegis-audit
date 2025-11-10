@@ -211,6 +211,7 @@ library AegisDFFPositionLib {
   }
 
   function _pullPosition(IPositionManager positionManager, AegisTypes.PoolData storage slot, uint256 tokenId) private {
+    // FIXME: I think we should also collect fees before burning
     // Get position liquidity
     uint128 liquidity = positionManager.getPositionLiquidity(tokenId);
     if (liquidity == 0) return;
@@ -441,6 +442,7 @@ library AegisDFFPositionLib {
       }
     }
 
+    // FIXME: it's possible that at this point you'll have unspent dust in one of both of the tokens. Simple > check may lead to undesired results.
     // Create tail position with any remaining tokens
     if (agBudget > 0 || otherBudget > 0) {
       if (limitLower == 0 && limitUpper == 0) {
@@ -512,6 +514,7 @@ library AegisDFFPositionLib {
       }
     }
 
+    // FIXME: it's possible that at this point you'll have unspent dust in one of both of the tokens. Simple > check may lead to undesired results.
     // Mint limit position with remaining budget
     if (agBudget > 0 || otherBudget > 0) {
       int24 limitLower;

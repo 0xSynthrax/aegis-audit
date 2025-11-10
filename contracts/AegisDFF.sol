@@ -73,6 +73,7 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
   // Hook configuration
   mapping(IHooks => AegisTypes.HookVariant) private _hookVariants;
 
+  // FIXME: I don't see a way to view these 5 private variables externally. Add getters?
   // TWAP guard configuration for rebalancing
   uint32 private _rebalanceTwapPeriod;
   uint24 private _rebalanceTwapMaxTicks;
@@ -129,6 +130,7 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
     AegisTypes.PoolData storage slot = _poolRegistry.getData(pid);
     if (!slot.used) revert UnknownPool();
 
+    // FIXME: I feel uncomfortable using just one TWAP here. It may lead to manipulation, when price recently moved, but attacker manipulates it back to TWAP level. Let's use 2 TWAPs, or combination of expected tick and range.
     AegisDFFTwapGuard.enforceRebalanceTwapGuard(POOL_MANAGER, _rebalanceTwapPeriod, _rebalanceTwapMaxTicks, pid, slot);
     _;
   }
@@ -348,6 +350,7 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
     } else {
       // AG is token1, position should be below current price
       // End at 1 spacing below aligned tick
+      // FIXME: if tick is on the grid we should be able to set it as tickUpper. No need to go extra tickSpacing down
       tickLower = fullRangeLower;
       tickUpper = AegisDFFPositionLib.alignTickToSpacing(tick, tickSpacing, false) - tickSpacing;
     }
@@ -464,6 +467,9 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
 
   /// @inheritdoc IAegisDFF
   function collectFees(PoolId pid) external override onlyOwner returns (uint256 amountToken0, uint256 amountToken1) {
+    // FIXME: this may not be an issue, but it should be considered and at least documented.
+    // When we collect fees from multiple pools all AG tokens end up in the same bucket, so they will likely be rebalanced into only one of the pools.
+    // So AG tokens are being essentially transferred between pools.
     AegisTypes.PoolData storage slot = _poolRegistry.getData(pid);
     if (!slot.used) revert UnknownPool();
 
