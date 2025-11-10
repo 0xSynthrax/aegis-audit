@@ -61,9 +61,8 @@ contract AegisShares is ERC20Burnable, Ownable {
     emit ClaimAegisDFF(msg.sender, to, amountShares, amountAegisDFF);
   }
 
-  // Owner may withdraw liquidity from this contract to recover errant tokens or cause an emergency stop.
+  // Owner may withdraw non AegisDFF tokens from this contract and AegisDFF 6 months after commencement period ends.
 
-  // FIXME: do we want to allow withdrawing the DFF?
   function emergencyWithdraw(IERC20 token, uint256 amount, address to) external onlyOwner {
     if (to == address(0)) revert NullAddress();
     if (address(token) == address(aegisDFF)) {
