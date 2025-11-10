@@ -229,7 +229,9 @@ interface IAegisDFF {
   /// @param consumeAllAg If true, uses entire AG balance; if false, only uses tokens from pulled positions.
   /// @return baseLiquidity Liquidity deployed into the full-range position.
   /// @return limitLiquidity Liquidity deployed into the tail position.
-  function rebalanceFullRange(PoolId pid, bool consumeAllAg) external returns (uint128 baseLiquidity, uint128 limitLiquidity);
+  function rebalanceFullRange(PoolId pid, bool consumeAllAg)
+    external
+    returns (uint128 baseLiquidity, uint128 limitLiquidity);
 
   /// @notice Rebalances a pool to an arbitrary range with optional tail position (owner only).
   /// @param pid Pool identifier to rebalance.

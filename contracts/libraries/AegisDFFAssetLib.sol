@@ -135,12 +135,11 @@ library AegisDFFAssetLib {
     }
   }
 
-  function _positionAgValue(
-    uint256 tokenId,
-    uint160 sqrtPriceX96,
-    bool agIsToken0,
-    IPositionManager positionManager
-  ) private view returns (uint256) {
+  function _positionAgValue(uint256 tokenId, uint160 sqrtPriceX96, bool agIsToken0, IPositionManager positionManager)
+    private
+    view
+    returns (uint256)
+  {
     if (tokenId == 0) return 0;
 
     uint128 liquidity = positionManager.getPositionLiquidity(tokenId);
@@ -163,7 +162,7 @@ library AegisDFFAssetLib {
     returns (uint256)
   {
     if (amount0 == 0 && amount1 == 0) return 0;
-    
+
     if (agIsToken0) {
       // amount0 is AG, amount1 needs conversion
       if (amount1 == 0) return amount0;
@@ -235,12 +234,7 @@ library AegisDFFAssetLib {
     return _tokenPairToAg(amount0, amount1, sqrtPriceX96, agIsToken0);
   }
 
-
-  function _v2TotalLiquidity(PoolId pid, V2Context memory ctx)
-    private
-    view
-    returns (uint128 liquidity)
-  {
+  function _v2TotalLiquidity(PoolId pid, V2Context memory ctx) private view returns (uint128 liquidity) {
     (liquidity,,) = StateLibrary.getPositionInfo(
       ctx.poolManager, pid, address(ctx.engine), TickMath.MIN_TICK, TickMath.MAX_TICK, bytes32(0)
     );

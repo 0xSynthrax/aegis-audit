@@ -12,6 +12,8 @@ aegis-dfm/=dependencies/aegis-dfm-1.0.0/src/
 dependencies/aegis-dfm-1.0.0/:src/=dependencies/aegis-dfm-1.0.0/src/
 dependencies/aegis-dfm-1.0.0/:test/=dependencies/aegis-dfm-1.0.0/test/
 
+dependencies/@ethereum-optimism-optimism-develop/packages/contracts-bedrock/:scripts/=dependencies/@ethereum-optimism-optimism-develop/packages/contracts-bedrock/scripts
+
 @solo-labs/aegis-engine/=dependencies/@solo-labs-aegis-engine-1.0.0/
 @uniswap/universal-router/=dependencies/@uniswap-universal-router-main/
 @uniswap/v2-core/=dependencies/@uniswap-v2-core-1.0.1/

@@ -442,8 +442,7 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
     int24 limitLower,
     int24 limitUpper,
     bool consumeAllAg
-  ) external override onlyOwner rebalanceCheck(pid) returns (uint128 baseLiquidity, uint128 limitLiquidity)
-  {
+  ) external override onlyOwner rebalanceCheck(pid) returns (uint128 baseLiquidity, uint128 limitLiquidity) {
     AegisTypes.PoolData storage slot = _poolRegistry.getData(pid);
 
     // Rebalance via library with custom range (0, 0 for limit = auto-calculate tail)
@@ -814,7 +813,7 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
     return IERC721Receiver.onERC721Received.selector;
   }
 
-  receive() external payable {}
+  receive() external payable { }
 
   function _buildRedeemContextV2(address receiver, address owner, uint256 shares, uint256 supply, uint256 netBps)
     internal
