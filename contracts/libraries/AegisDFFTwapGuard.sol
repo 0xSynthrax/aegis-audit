@@ -24,25 +24,34 @@ library AegisDFFTwapGuard {
   error OracleUnavailable();
 
   /// @notice Enforces TWAP guard for a single pool during rebalancing operations
-  /// @dev Uses single TWAP period (twapPeriod) with single threshold (twapMaxTicks)
+  /// @dev Uses dual TWAP periods (twapPeriod + auxTwapPeriod) with single threshold (twapMaxTicks)
   /// @param poolManager The pool manager
-  /// @param twapPeriod TWAP period in seconds
+  /// @param twapPeriod Primary TWAP period in seconds
+  /// @param auxTwapPeriod Auxiliary TWAP period in seconds
   /// @param twapMaxTicks Maximum allowed tick deviation
   /// @param pid The pool ID to check
   /// @param slot The pool slot containing pool configuration
   function enforceRebalanceTwapGuard(
     IPoolManager poolManager,
     uint32 twapPeriod,
+    uint32 auxTwapPeriod,
     uint24 twapMaxTicks,
     PoolId pid,
     AegisTypes.PoolData storage slot
   ) internal view {
-    if (twapPeriod == 0 || twapMaxTicks == 0) return;
+    // Skip if guard is disabled (all parameters are zero)
+    if (twapPeriod == 0 || auxTwapPeriod == 0 || twapMaxTicks == 0) return;
 
-    int24 twapTick = _getSingleTwap(slot, twapPeriod);
+    // Get TWAPs based on pool variant
+    (int24 primaryTwap, int24 auxTwap, bool success) = _getDualTwaps(twapPeriod, auxTwapPeriod, slot);
+    if (!success) revert OracleUnavailable();
+
+    // Get current spot tick
     (, int24 spotTick,,) = StateLibrary.getSlot0(poolManager, pid);
 
-    _validateTwapDeviation(twapTick, spotTick, twapMaxTicks);
+    // Validate both TWAPs against current tick
+    _validateTwapDeviation(primaryTwap, spotTick, twapMaxTicks);
+    _validateTwapDeviation(auxTwap, spotTick, twapMaxTicks);
   }
 
   /// @notice Enforces TWAP guard for all active pools during redeem/withdraw operations

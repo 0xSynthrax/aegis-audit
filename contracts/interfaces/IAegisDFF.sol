@@ -171,9 +171,10 @@ interface IAegisDFF {
   // -------------------------------------------------------------------------
 
   /// @notice Configures the TWAP-based price validation guard for rebalancing (owner only).
-  /// @param newTwapPeriod Time window in seconds for the rebalancing TWAP (max 1200s).
+  /// @param newTwapPeriod Primary time window in seconds for the rebalancing TWAP (max 1200s).
+  /// @param newAuxTwapPeriod Auxiliary time window in seconds for the rebalancing TWAP (max 1200s).
   /// @param newMaxTicks Maximum allowed tick deviation between spot and TWAP (max 200).
-  function setRebalanceTwapGuard(uint32 newTwapPeriod, uint24 newMaxTicks) external;
+  function setRebalanceTwapGuard(uint32 newTwapPeriod, uint32 newAuxTwapPeriod, uint24 newMaxTicks) external;
 
   /// @notice Grants comprehensive approvals for a token through Permit2 (owner only).
   /// @dev Approves the token to Permit2 (ERC20 approval), then approves PositionManager,

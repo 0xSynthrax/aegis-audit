@@ -76,6 +76,7 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
   // FIXME: I don't see a way to view these 5 private variables externally. Add getters?
   // TWAP guard configuration for rebalancing
   uint32 private _rebalanceTwapPeriod;
+  uint32 private _rebalanceAuxTwapPeriod;
   uint24 private _rebalanceTwapMaxTicks;
 
   // TWAP guard configuration for redemptions
@@ -112,7 +113,8 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
     UNIVERSAL_ROUTER = universalRouter_;
     REBALANCE_START = rebalanceStart_;
 
-    _rebalanceTwapPeriod = 60;
+    _rebalanceTwapPeriod = 60; // 1 minute TWAP
+    _rebalanceAuxTwapPeriod = 300; // 5 minute auxiliary TWAP
     _rebalanceTwapMaxTicks = 50;
     _redeemTwapPeriod = 60; // 1 minute TWAP
     _redeemAuxTwapPeriod = 300; // 5 minute auxiliary TWAP
@@ -130,8 +132,10 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
     AegisTypes.PoolData storage slot = _poolRegistry.getData(pid);
     if (!slot.used) revert UnknownPool();
 
-    // FIXME: I feel uncomfortable using just one TWAP here. It may lead to manipulation, when price recently moved, but attacker manipulates it back to TWAP level. Let's use 2 TWAPs, or combination of expected tick and range.
-    AegisDFFTwapGuard.enforceRebalanceTwapGuard(POOL_MANAGER, _rebalanceTwapPeriod, _rebalanceTwapMaxTicks, pid, slot);
+    // Use dual TWAP protection to prevent price manipulation attacks
+    AegisDFFTwapGuard.enforceRebalanceTwapGuard(
+      POOL_MANAGER, _rebalanceTwapPeriod, _rebalanceAuxTwapPeriod, _rebalanceTwapMaxTicks, pid, slot
+    );
     _;
   }
 
@@ -234,10 +238,16 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
   }
 
   /// @inheritdoc IAegisDFF
-  function setRebalanceTwapGuard(uint32 newTwapPeriod, uint24 newMaxTicks) external override onlyOwner {
+  function setRebalanceTwapGuard(uint32 newTwapPeriod, uint32 newAuxTwapPeriod, uint24 newMaxTicks)
+    external
+    override
+    onlyOwner
+  {
     if (newTwapPeriod > MAX_TWAP_PERIOD) revert InvalidTwapPeriod();
+    if (newAuxTwapPeriod > MAX_TWAP_PERIOD) revert InvalidTwapPeriod();
     if (newMaxTicks > MAX_TICK_DEVIATION) revert InvalidTickDeviation();
     _rebalanceTwapPeriod = newTwapPeriod;
+    _rebalanceAuxTwapPeriod = newAuxTwapPeriod;
     _rebalanceTwapMaxTicks = newMaxTicks;
   }
 
@@ -324,7 +334,9 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
     if (slot.baseId != 0 || slot.limitId != 0) revert ActivePositions();
 
     // Enforce TWAP guard to prevent seeding at manipulated prices
-    AegisDFFTwapGuard.enforceRebalanceTwapGuard(POOL_MANAGER, _rebalanceTwapPeriod, _rebalanceTwapMaxTicks, pid, slot);
+    AegisDFFTwapGuard.enforceRebalanceTwapGuard(
+      POOL_MANAGER, _rebalanceTwapPeriod, _rebalanceAuxTwapPeriod, _rebalanceTwapMaxTicks, pid, slot
+    );
 
     // Get current pool state
     (uint160 sqrtPriceX96, int24 tick,,) = StateLibrary.getSlot0(POOL_MANAGER, pid);
@@ -557,7 +569,7 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
 
     // Enforce TWAP guard on destination pool before redeployment
     AegisDFFTwapGuard.enforceRebalanceTwapGuard(
-      POOL_MANAGER, _rebalanceTwapPeriod, _rebalanceTwapMaxTicks, v2PoolId, v2Slot
+      POOL_MANAGER, _rebalanceTwapPeriod, _rebalanceAuxTwapPeriod, _rebalanceTwapMaxTicks, v2PoolId, v2Slot
     );
 
     // Rebalance V2 pool: pulls transferred V1 positions and redeploys to V2
