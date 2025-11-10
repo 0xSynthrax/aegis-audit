@@ -166,20 +166,14 @@ interface IAegisDFF {
   /// @notice Returns arrays containing all active pool IDs and their corresponding `PoolKey`s.
   function listActivePools() external view returns (PoolId[] memory ids, PoolKey[] memory keys);
 
-  /// @notice Returns the primary TWAP period used for rebalancing operations.
-  function rebalanceTwapPeriod() external view returns (uint32);
+  /// @notice Returns the primary TWAP period used for both rebalancing and redemption operations.
+  function twapPeriod() external view returns (uint32);
 
-  /// @notice Returns the auxiliary TWAP period used for rebalancing operations.
-  function rebalanceAuxTwapPeriod() external view returns (uint32);
+  /// @notice Returns the auxiliary TWAP period used for both rebalancing and redemption operations.
+  function auxTwapPeriod() external view returns (uint32);
 
   /// @notice Returns the maximum tick deviation allowed for rebalancing operations.
   function rebalanceTwapMaxTicks() external view returns (uint24);
-
-  /// @notice Returns the primary TWAP period used for redemption operations.
-  function redeemTwapPeriod() external view returns (uint32);
-
-  /// @notice Returns the auxiliary TWAP period used for redemption operations.
-  function redeemAuxTwapPeriod() external view returns (uint32);
 
   /// @notice Returns the maximum tick deviation allowed for redemption operations.
   function redeemTwapMaxTicks() external view returns (uint24);
@@ -188,11 +182,18 @@ interface IAegisDFF {
   // Administration
   // -------------------------------------------------------------------------
 
-  /// @notice Configures the TWAP-based price validation guard for rebalancing (owner only).
-  /// @param newTwapPeriod Primary time window in seconds for the rebalancing TWAP (max 1200s).
-  /// @param newAuxTwapPeriod Auxiliary time window in seconds for the rebalancing TWAP (max 1200s).
+  /// @notice Configures the unified TWAP periods used for both rebalancing and redemption operations (owner only).
+  /// @param newTwapPeriod Primary time window in seconds for TWAP calculations (max 1200s).
+  /// @param newAuxTwapPeriod Auxiliary time window in seconds for TWAP calculations (max 1200s).
+  function setTwapPeriods(uint32 newTwapPeriod, uint32 newAuxTwapPeriod) external;
+
+  /// @notice Configures the maximum tick deviation allowed for rebalancing operations (owner only).
   /// @param newMaxTicks Maximum allowed tick deviation between spot and TWAP (max 200).
-  function setRebalanceTwapGuard(uint32 newTwapPeriod, uint32 newAuxTwapPeriod, uint24 newMaxTicks) external;
+  function setRebalanceTwapMaxTicks(uint24 newMaxTicks) external;
+
+  /// @notice Configures the maximum tick deviation allowed for redemption operations (owner only).
+  /// @param newMaxTicks Maximum allowed tick deviation between spot and TWAP (max 200).
+  function setRedeemTwapMaxTicks(uint24 newMaxTicks) external;
 
   /// @notice Grants comprehensive approvals for a token through Permit2 (owner only).
   /// @dev Approves the token to Permit2 (ERC20 approval), then approves PositionManager,
@@ -215,12 +216,6 @@ interface IAegisDFF {
   /// @param hook Hook contract address.
   /// @param allowed Whether the hook should be whitelisted.
   function setV2Hook(IHooks hook, bool allowed) external;
-
-  /// @notice Configures the TWAP-based price validation guard for redeem and withdraw actions (owner only).
-  /// @param newTwapPeriod Primary TWAP window in seconds (max 1200s).
-  /// @param newAuxTwapPeriod Auxiliary TWAP window in seconds (max 1200s).
-  /// @param newMaxTicks Maximum allowed tick deviation for redemption (max 200).
-  function setRedeemTwapGuard(uint32 newTwapPeriod, uint32 newAuxTwapPeriod, uint24 newMaxTicks) external;
 
   /// @notice Registers a new Uniswap V4 pool for the vault to manage (owner only).
   /// @param key Fully specified `PoolKey` for the pool to add.

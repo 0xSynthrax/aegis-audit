@@ -73,14 +73,12 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
   // Hook configuration
   mapping(IHooks => AegisTypes.HookVariant) private _hookVariants;
 
-  // TWAP guard configuration for rebalancing
-  uint32 private _rebalanceTwapPeriod;
-  uint32 private _rebalanceAuxTwapPeriod;
+  // Unified TWAP guard configuration (shared between rebalance and redeem)
+  uint32 private _twapPeriod;
+  uint32 private _auxTwapPeriod;
+  
+  // Operation-specific tick deviation thresholds
   uint24 private _rebalanceTwapMaxTicks;
-
-  // TWAP guard configuration for redemptions
-  uint32 private _redeemTwapPeriod;
-  uint32 private _redeemAuxTwapPeriod;
   uint24 private _redeemTwapMaxTicks;
 
   // ========== ERRORS ==========
@@ -112,13 +110,13 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
     UNIVERSAL_ROUTER = universalRouter_;
     REBALANCE_START = rebalanceStart_;
 
-    // FIXME: do we want to distinguish between the rebalance and redeem TWAP settings or can we just have a single unified twap and auxTwap that is used for both rebalance and redeem?
-    _rebalanceTwapPeriod = 60; // 1 minute TWAP
-    _rebalanceAuxTwapPeriod = 300; // 5 minute auxiliary TWAP
-    _rebalanceTwapMaxTicks = 50;
-    _redeemTwapPeriod = 60; // 1 minute TWAP
-    _redeemAuxTwapPeriod = 300; // 5 minute auxiliary TWAP
-    _redeemTwapMaxTicks = 100; // Default threshold
+    // Unified TWAP periods for both rebalance and redeem operations
+    _twapPeriod = 60; // 1 minute TWAP
+    _auxTwapPeriod = 300; // 5 minute auxiliary TWAP
+    
+    // Different tick deviation thresholds: rebalance is stricter, redeem is more lenient
+    _rebalanceTwapMaxTicks = 10;
+    _redeemTwapMaxTicks = 100;
 
     // Mint initial 1 billion shares to deployer
     _mint(msg.sender, 1_000_000_000 * 10 ** decimals());
@@ -134,7 +132,7 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
 
     // Use dual TWAP protection to prevent price manipulation attacks
     AegisDFFTwapGuard.enforceRebalanceTwapGuard(
-      POOL_MANAGER, _rebalanceTwapPeriod, _rebalanceAuxTwapPeriod, _rebalanceTwapMaxTicks, pid, slot
+      POOL_MANAGER, _twapPeriod, _auxTwapPeriod, _rebalanceTwapMaxTicks, pid, slot
     );
     _;
   }
@@ -200,28 +198,18 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
   }
 
   /// @inheritdoc IAegisDFF
-  function rebalanceTwapPeriod() external view override returns (uint32) {
-    return _rebalanceTwapPeriod;
+  function twapPeriod() external view override returns (uint32) {
+    return _twapPeriod;
   }
 
   /// @inheritdoc IAegisDFF
-  function rebalanceAuxTwapPeriod() external view override returns (uint32) {
-    return _rebalanceAuxTwapPeriod;
+  function auxTwapPeriod() external view override returns (uint32) {
+    return _auxTwapPeriod;
   }
 
   /// @inheritdoc IAegisDFF
   function rebalanceTwapMaxTicks() external view override returns (uint24) {
     return _rebalanceTwapMaxTicks;
-  }
-
-  /// @inheritdoc IAegisDFF
-  function redeemTwapPeriod() external view override returns (uint32) {
-    return _redeemTwapPeriod;
-  }
-
-  /// @inheritdoc IAegisDFF
-  function redeemAuxTwapPeriod() external view override returns (uint32) {
-    return _redeemAuxTwapPeriod;
   }
 
   /// @inheritdoc IAegisDFF
@@ -268,16 +256,16 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
   }
 
   /// @inheritdoc IAegisDFF
-  function setRebalanceTwapGuard(uint32 newTwapPeriod, uint32 newAuxTwapPeriod, uint24 newMaxTicks)
-    external
-    override
-    onlyOwner
-  {
+  function setTwapPeriods(uint32 newTwapPeriod, uint32 newAuxTwapPeriod) external override onlyOwner {
     if (newTwapPeriod > MAX_TWAP_PERIOD) revert InvalidTwapPeriod();
     if (newAuxTwapPeriod > MAX_TWAP_PERIOD) revert InvalidTwapPeriod();
+    _twapPeriod = newTwapPeriod;
+    _auxTwapPeriod = newAuxTwapPeriod;
+  }
+
+  /// @inheritdoc IAegisDFF
+  function setRebalanceTwapMaxTicks(uint24 newMaxTicks) external override onlyOwner {
     if (newMaxTicks > MAX_TICK_DEVIATION) revert InvalidTickDeviation();
-    _rebalanceTwapPeriod = newTwapPeriod;
-    _rebalanceAuxTwapPeriod = newAuxTwapPeriod;
     _rebalanceTwapMaxTicks = newMaxTicks;
   }
 
@@ -299,16 +287,8 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
   }
 
   /// @inheritdoc IAegisDFF
-  function setRedeemTwapGuard(uint32 newTwapPeriod, uint32 newAuxTwapPeriod, uint24 newMaxTicks)
-    external
-    override
-    onlyOwner
-  {
-    if (newTwapPeriod > MAX_TWAP_PERIOD) revert InvalidTwapPeriod();
-    if (newAuxTwapPeriod > MAX_TWAP_PERIOD) revert InvalidTwapPeriod();
+  function setRedeemTwapMaxTicks(uint24 newMaxTicks) external override onlyOwner {
     if (newMaxTicks > MAX_TICK_DEVIATION) revert InvalidTickDeviation();
-    _redeemTwapPeriod = newTwapPeriod;
-    _redeemAuxTwapPeriod = newAuxTwapPeriod;
     _redeemTwapMaxTicks = newMaxTicks;
   }
 
@@ -365,7 +345,7 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
 
     // Enforce TWAP guard to prevent seeding at manipulated prices
     AegisDFFTwapGuard.enforceRebalanceTwapGuard(
-      POOL_MANAGER, _rebalanceTwapPeriod, _rebalanceAuxTwapPeriod, _rebalanceTwapMaxTicks, pid, slot
+      POOL_MANAGER, _twapPeriod, _auxTwapPeriod, _rebalanceTwapMaxTicks, pid, slot
     );
 
     // Get current pool state
@@ -599,7 +579,7 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
 
     // Enforce TWAP guard on destination pool before redeployment
     AegisDFFTwapGuard.enforceRebalanceTwapGuard(
-      POOL_MANAGER, _rebalanceTwapPeriod, _rebalanceAuxTwapPeriod, _rebalanceTwapMaxTicks, v2PoolId, v2Slot
+      POOL_MANAGER, _twapPeriod, _auxTwapPeriod, _rebalanceTwapMaxTicks, v2PoolId, v2Slot
     );
 
     // Rebalance V2 pool: pulls transferred V1 positions and redeploys to V2
@@ -704,7 +684,7 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
   {
     // Enforce TWAP guard to prevent price manipulation
     AegisDFFTwapGuard.enforceRedeemTwapGuard(
-      POOL_MANAGER, _poolRegistry, _redeemTwapPeriod, _redeemAuxTwapPeriod, _redeemTwapMaxTicks
+      POOL_MANAGER, _poolRegistry, _twapPeriod, _auxTwapPeriod, _redeemTwapMaxTicks
     );
 
     assets = _redeemToAg(shares, receiver, owner);
@@ -771,7 +751,7 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
 
     // Enforce TWAP guard to prevent price manipulation
     AegisDFFTwapGuard.enforceRedeemTwapGuard(
-      POOL_MANAGER, _poolRegistry, _redeemTwapPeriod, _redeemAuxTwapPeriod, _redeemTwapMaxTicks
+      POOL_MANAGER, _poolRegistry, _twapPeriod, _auxTwapPeriod, _redeemTwapMaxTicks
     );
 
     // Calculate shares proportionally to total assets
