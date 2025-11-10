@@ -196,8 +196,6 @@ library AegisDFFRedeemLib {
 
       Currency token0 = slot.key.currency0;
       Currency token1 = slot.key.currency1;
-      bool agIsToken0 = token0 == ctx.agToken;
-
       totals.tokenCount = _trackToken(
         totals,
         balanceBefore,
