@@ -109,6 +109,7 @@ library AegisDFFPositionLib {
     (uint256 amount0Needed, uint256 amount1Needed) =
       getAmountsForLiquidity(ctx.sqrtPriceX96, tickLower, tickUpper, liquidity);
 
+    // FIXME: how accurate is this comment? are Permit approvals not only done via the approveToken function?
     // Note: Permit2 approvals for both tokens are done once in addPool()
     // No need to approve on every position mint
 

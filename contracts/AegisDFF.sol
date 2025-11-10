@@ -112,6 +112,7 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
     UNIVERSAL_ROUTER = universalRouter_;
     REBALANCE_START = rebalanceStart_;
 
+    // FIXME: do we want to distinguish between the rebalance and redeem TWAP settings or can we just have a single unified twap and auxTwap that is used for both rebalance and redeem?
     _rebalanceTwapPeriod = 60; // 1 minute TWAP
     _rebalanceAuxTwapPeriod = 300; // 5 minute auxiliary TWAP
     _rebalanceTwapMaxTicks = 50;
@@ -823,6 +824,7 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
     return assets;
   }
 
+  // FIXME: this function is unused
   function _dismantlePosition(IPositionManager pm, uint256 tokenId, uint128 liquidity, PoolKey memory key) private {
     bytes memory empty;
     bytes memory actions = new bytes(4);
@@ -874,6 +876,8 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
     ctx.netBps = netBps;
   }
 
+  // FIXME: remove UnknownPool and if (slot.baseId != 0 || slot.limitId != 0) revert ActivePositions(); validation from this function
+  // as it's already done in _poolRegistry.remove
   function _removePool(PoolId pid) private returns (uint8 idx) {
     // Lookup and guard against unknown pool IDs
     AegisTypes.PoolData storage slot = _poolRegistry.getData(pid);

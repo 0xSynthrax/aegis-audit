@@ -16,6 +16,7 @@ contract AegisShares is ERC20Burnable, Ownable {
   error NullAddress();
   error InsufficientBalance();
 
+  // FIXME: should this not be immutable?
   IERC20 aegisDFF;
 
   string private constant NAME_ = "Aegis Shares ";
@@ -32,6 +33,7 @@ contract AegisShares is ERC20Burnable, Ownable {
   event ClaimAegisDFF(address user, address to, uint256 shares, uint256 aegisDFFAmount);
   event EmergencyWithdrawal(IERC20 token, uint256 amount, address to);
 
+  // FIXME: what is Ally?
   /// @notice following the airdrop, the deployer is required to burn any surplus Ally
   /// (because totalSupply() is used in calculations) and send ICHI to the contract.
 
@@ -61,6 +63,7 @@ contract AegisShares is ERC20Burnable, Ownable {
 
   // Owner may withdraw liquidity from this contract to recover errant tokens or cause an emergency stop.
 
+  // FIXME: do we want to allow withdrawing the DFF?
   function emergencyWithdraw(IERC20 token, uint256 amount, address to) external onlyOwner {
     if (to == address(0)) revert NullAddress();
     token.safeTransfer(to, amount);
@@ -98,6 +101,7 @@ contract AegisShares is ERC20Burnable, Ownable {
   // Present value, based on AegisShares to redeem, value at completion and redeemable percent
 
   function aegisDFFForShares(uint256 amountAegisShares) public view returns (uint256 amountAegisDFF) {
+    // FIXME: temp could maybe be renamed to something like dffAmountIfFullyVested
     uint256 temp = Math.mulDiv(amountAegisShares, aegisDFFPerAegisShares(), PRECISION);
     amountAegisDFF = Math.mulDiv(temp, redeemablePercent(), PRECISION);
   }

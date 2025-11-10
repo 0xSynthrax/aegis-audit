@@ -170,6 +170,8 @@ library AegisDFFRedeemLib {
   {
     uint8 poolCount = poolRegistry.count();
 
+    // FIXME: Why is the maxTokens poolCount * 2 + 1?
+    // should it not be poolCount + 1 since every pool contains AG paired with some bluechip?
     uint256 maxTokens = uint256(poolCount) * 2 + 1;
 
     totals.tokens = new Currency[](maxTokens);
@@ -241,6 +243,9 @@ library AegisDFFRedeemLib {
     _shrinkBool(totals.zeroForOneToAg, totals.tokenCount);
   }
 
+  // FIXME: why is zeroForOneToAg necessary? if we want to swap to AG or away from AG then we can easily determine the swap direction
+  // i.e. to swap to AG zeroForOne would be !isAgToken0
+  // and to swap away from AG zeroForOne would be isAgToken0
   function _trackToken(
     RedemptionTotals memory totals,
     uint256[] memory balanceBefore,

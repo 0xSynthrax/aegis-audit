@@ -129,6 +129,7 @@ library AegisDFFAssetLib {
     uint8 counted
   ) private view returns (uint256 agTotal) {
     for (uint8 j = 0; j < counted; ++j) {
+      // FIXME: if you want to value all of the idle token balances maybe also use the OracleLibrary.getQuoteAtSqrtPrice function instead of this numerators and denominators stuff?
       uint256 balance = countedTokens[j].balanceOfSelf();
       if (balance == 0) continue;
       agTotal += FullMath.mulDiv(balance, numerators[j], denominators[j]);
