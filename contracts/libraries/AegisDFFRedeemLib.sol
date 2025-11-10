@@ -386,7 +386,7 @@ library AegisDFFRedeemLib {
   }
 
   function _isUnsetRoute(PoolKey memory route) private pure returns (bool) {
-    return route.currency0 == Currency.wrap(address(0)) && route.currency1 == Currency.wrap(address(0));
+    return route.currency0.isAddressZero() && route.currency1.isAddressZero();
   }
 
   function _deriveZeroForOne(
