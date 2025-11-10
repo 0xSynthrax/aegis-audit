@@ -298,9 +298,9 @@ library AegisDFFPositionLib {
     uint160 sqrtUpper = TickMath.getSqrtPriceAtTick(tickUpper);
 
     if (isToken0) {
-      liquidity = LiquidityAmounts.getLiquidityForAmount0(sqrtPriceX96, sqrtUpper, amount);
+      liquidity = LiquidityAmounts.getLiquidityForAmount0(sqrtLower, sqrtUpper, amount);
     } else {
-      liquidity = LiquidityAmounts.getLiquidityForAmount1(sqrtLower, sqrtPriceX96, amount);
+      liquidity = LiquidityAmounts.getLiquidityForAmount1(sqrtLower, sqrtUpper, amount);
     }
   }
 
