@@ -16,8 +16,7 @@ contract AegisShares is ERC20Burnable, Ownable {
   error NullAddress();
   error InsufficientBalance();
 
-  // FIXME: should this not be immutable?
-  IERC20 aegisDFF;
+  IERC20 public immutable aegisDFF;
 
   string private constant NAME_ = "Aegis Shares ";
   string private constant SYMBOL_ = "AGS";
@@ -33,9 +32,8 @@ contract AegisShares is ERC20Burnable, Ownable {
   event ClaimAegisDFF(address user, address to, uint256 shares, uint256 aegisDFFAmount);
   event EmergencyWithdrawal(IERC20 token, uint256 amount, address to);
 
-  // FIXME: what is Ally?
-  /// @notice following the airdrop, the deployer is required to burn any surplus Ally
-  /// (because totalSupply() is used in calculations) and send ICHI to the contract.
+  /// @notice following the airdrop, the deployer is required to burn any surplus Aegis Shares
+  /// (because totalSupply() is used in calculations) and send AegisDFF to the contract.
 
   constructor(IERC20 aegisDFF_, uint256 commencement_, uint256 durationDays_, string memory networkName)
     ERC20(string.concat(NAME_, networkName), SYMBOL_)
@@ -101,9 +99,8 @@ contract AegisShares is ERC20Burnable, Ownable {
   // Present value, based on AegisShares to redeem, value at completion and redeemable percent
 
   function aegisDFFForShares(uint256 amountAegisShares) public view returns (uint256 amountAegisDFF) {
-    // FIXME: temp could maybe be renamed to something like dffAmountIfFullyVested
-    uint256 temp = Math.mulDiv(amountAegisShares, aegisDFFPerAegisShares(), PRECISION);
-    amountAegisDFF = Math.mulDiv(temp, redeemablePercent(), PRECISION);
+    uint256 dffAmountIfFullyVested = Math.mulDiv(amountAegisShares, aegisDFFPerAegisShares(), PRECISION);
+    amountAegisDFF = Math.mulDiv(dffAmountIfFullyVested, redeemablePercent(), PRECISION);
   }
 
   // View Functions
