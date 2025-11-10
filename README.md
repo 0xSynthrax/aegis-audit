@@ -163,6 +163,7 @@ bun run format:write
 ### Documentation
 
 - `forge doc` - Generate documentation from NatSpec
+- [Statement of Intended Behavior](docs/INTENDED_BEHAVIOR.md) - Scope focus for audits and reviews
 
 ## ⚙️ Configuration
 
