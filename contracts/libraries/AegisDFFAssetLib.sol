@@ -127,7 +127,6 @@ library AegisDFFAssetLib {
       if (balance == 0) continue;
       
       // Convert non-AG token balance to AG value using the same method as liquidity positions
-      // Note: casting to uint128 is safe for realistic token amounts (would need >3e38 to overflow)
       bool zeroForOne = !agIsToken0s[j]; // If AG is token0, we convert token1->token0 (zeroForOne=false)
       agTotal += OracleLibrary.getQuoteAtSqrtPrice(sqrtPriceX96s[j], uint128(balance), zeroForOne);
     }
