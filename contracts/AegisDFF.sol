@@ -824,27 +824,6 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
     return assets;
   }
 
-  // FIXME: this function is unused
-  function _dismantlePosition(IPositionManager pm, uint256 tokenId, uint128 liquidity, PoolKey memory key) private {
-    bytes memory empty;
-    bytes memory actions = new bytes(4);
-    bytes[] memory params = new bytes[](4);
-
-    actions[0] = bytes1(uint8(Actions.DECREASE_LIQUIDITY));
-    params[0] = abi.encode(tokenId, uint256(liquidity), uint128(0), uint128(0), empty);
-
-    actions[1] = bytes1(uint8(Actions.CLOSE_CURRENCY));
-    params[1] = abi.encode(key.currency0);
-
-    actions[2] = bytes1(uint8(Actions.CLOSE_CURRENCY));
-    params[2] = abi.encode(key.currency1);
-
-    actions[3] = bytes1(uint8(Actions.BURN_POSITION));
-    params[3] = abi.encode(tokenId, uint128(0), uint128(0), empty);
-
-    pm.modifyLiquidities(abi.encode(actions, params), block.timestamp);
-  }
-
   function onERC721Received(address, address, uint256 tokenId, bytes calldata) external override returns (bytes4) {
     if (msg.sender != address(POSITION_MANAGER)) revert UnexpectedNftSender(msg.sender);
 
