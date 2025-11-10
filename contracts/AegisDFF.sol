@@ -377,8 +377,7 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
     }
 
     // Calculate liquidity for one-sided position
-    uint128 liquidity =
-      AegisDFFPositionLib.getLiquidityForSingleSide(sqrtPriceX96, tickLower, tickUpper, agAmount, agIsToken0);
+    uint128 liquidity = AegisDFFPositionLib.getLiquidityForSingleSide(tickLower, tickUpper, agAmount, agIsToken0);
     if (liquidity == 0) revert ZeroLiquidity();
 
     // Mint position via PositionManager

@@ -270,24 +270,21 @@ library AegisDFFPositionLib {
   }
 
   /// @notice Calculates liquidity for a single-sided position
-  /// @param sqrtPriceX96 Current sqrt price
   /// @param tickLower Lower tick of range
   /// @param tickUpper Upper tick of range
   /// @param amount Token amount
   /// @param isToken0 Whether the token is token0
   /// @return liquidity The calculated liquidity
   function getLiquidityForSingleSide(
-    uint160 sqrtPriceX96,
     int24 tickLower,
     int24 tickUpper,
     uint256 amount,
     bool isToken0
   ) external pure returns (uint128 liquidity) {
-    return _getLiquidityForSingleSide(sqrtPriceX96, tickLower, tickUpper, amount, isToken0);
+    return _getLiquidityForSingleSide(tickLower, tickUpper, amount, isToken0);
   }
 
   function _getLiquidityForSingleSide(
-    uint160 sqrtPriceX96,
     int24 tickLower,
     int24 tickUpper,
     uint256 amount,
@@ -531,7 +528,7 @@ library AegisDFFPositionLib {
           limitUpper = alignTickToSpacing(ctx.currentTick, tickSpacing, false) - tickSpacing;
         }
 
-        limitLiq = _getLiquidityForSingleSide(ctx.sqrtPriceX96, limitLower, limitUpper, agBudget, ctx.agIsToken0);
+        limitLiq = _getLiquidityForSingleSide(limitLower, limitUpper, agBudget, ctx.agIsToken0);
       } else {
         if (ctx.agIsToken0) {
           limitLower = fullRangeLower;
@@ -541,7 +538,7 @@ library AegisDFFPositionLib {
           limitUpper = fullRangeUpper;
         }
 
-        limitLiq = _getLiquidityForSingleSide(ctx.sqrtPriceX96, limitLower, limitUpper, otherBudget, !ctx.agIsToken0);
+        limitLiq = _getLiquidityForSingleSide(limitLower, limitUpper, otherBudget, !ctx.agIsToken0);
       }
 
       if (limitLiq > 0) {
@@ -729,7 +726,7 @@ library AegisDFFPositionLib {
         limitLower = fullRangeLower;
         limitUpper = alignTickToSpacing(ctx.currentTick, tickSpacing, false) - tickSpacing;
       }
-      limitLiq = _getLiquidityForSingleSide(ctx.sqrtPriceX96, limitLower, limitUpper, agBudget, ctx.agIsToken0);
+      limitLiq = _getLiquidityForSingleSide(limitLower, limitUpper, agBudget, ctx.agIsToken0);
     } else {
       if (ctx.agIsToken0) {
         limitLower = fullRangeLower;
@@ -738,7 +735,7 @@ library AegisDFFPositionLib {
         limitLower = alignTickToSpacing(ctx.currentTick, tickSpacing, false) + tickSpacing;
         limitUpper = fullRangeUpper;
       }
-      limitLiq = _getLiquidityForSingleSide(ctx.sqrtPriceX96, limitLower, limitUpper, otherBudget, !ctx.agIsToken0);
+      limitLiq = _getLiquidityForSingleSide(limitLower, limitUpper, otherBudget, !ctx.agIsToken0);
     }
 
     if (limitLiq > 0) {
