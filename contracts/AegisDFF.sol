@@ -40,7 +40,6 @@ import { AegisDFFTwapGuard } from "./libraries/AegisDFFTwapGuard.sol";
 import { IUniversalRouter } from "./interfaces/external/IUniversalRouter.sol";
 
 import {
-  MAX_POOLS,
   MAX_BPS,
   POSITIONS_FEE_BPS,
   OTHER_FEE_BPS,
@@ -867,7 +866,7 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
     // V2 variants need to verify that the vault no longer owns engine shares
     AegisTypes.PoolData storage slot = _poolRegistry.getData(pid);
     if (slot.variant == AegisTypes.HookVariant.V2) {
-      (uint256 shareBalance,) = AegisDFFAssetLib.v2ShareInfo(slot, pid, AEGIS_ENGINE);
+      (uint256 shareBalance,) = AegisDFFAssetLib.v2ShareInfo(pid, AEGIS_ENGINE);
       if (shareBalance != 0) revert ActivePositions();
     }
 
