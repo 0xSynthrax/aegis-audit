@@ -15,6 +15,7 @@ contract AegisShares is ERC20Burnable, Ownable {
   error CommencementAlreadyPassed();
   error NullAddress();
   error InsufficientBalance();
+  error EmergencyWithdrawLocked();
 
   IERC20 public immutable aegisDFF;
 
@@ -22,6 +23,7 @@ contract AegisShares is ERC20Burnable, Ownable {
   string private constant SYMBOL_ = "AGS";
   uint256 private constant INITIAL_SUPPLY_ = 10000000 * 1e18;
   uint256 private constant PRECISION = 1e18;
+  uint256 private constant SIX_MONTHS = 180 days;
 
   // Start time and duration are immutable
 
@@ -64,6 +66,10 @@ contract AegisShares is ERC20Burnable, Ownable {
   // FIXME: do we want to allow withdrawing the DFF?
   function emergencyWithdraw(IERC20 token, uint256 amount, address to) external onlyOwner {
     if (to == address(0)) revert NullAddress();
+    if (address(token) == address(aegisDFF)) {
+      uint256 unlockTimestamp = COMMENCEMENT + DURATION_SECONDS + SIX_MONTHS;
+      if (block.timestamp < unlockTimestamp) revert EmergencyWithdrawLocked();
+    }
     token.safeTransfer(to, amount);
     emit EmergencyWithdrawal(token, amount, to);
   }
