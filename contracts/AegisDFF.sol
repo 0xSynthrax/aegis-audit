@@ -855,17 +855,9 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
     ctx.netBps = netBps;
   }
 
-  // FIXME: remove UnknownPool and if (slot.baseId != 0 || slot.limitId != 0) revert ActivePositions(); validation from this function
-  // as it's already done in _poolRegistry.remove
   function _removePool(PoolId pid) private returns (uint8 idx) {
-    // Lookup and guard against unknown pool IDs
+    // V2 variants need to verify that the vault no longer owns engine shares
     AegisTypes.PoolData storage slot = _poolRegistry.getData(pid);
-    if (!slot.used) revert UnknownPool();
-
-    // Reject if either the base or limit position still exists
-    if (slot.baseId != 0 || slot.limitId != 0) revert ActivePositions();
-
-    // V2 variants also need to verify that the vault no longer owns engine shares.
     if (slot.variant == AegisTypes.HookVariant.V2) {
       (uint256 shareBalance,) = AegisDFFAssetLib.v2ShareInfo(slot, pid, AEGIS_ENGINE);
       if (shareBalance != 0) revert ActivePositions();
