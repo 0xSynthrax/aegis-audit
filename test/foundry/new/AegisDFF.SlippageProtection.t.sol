@@ -5,10 +5,8 @@ import { Base_Test } from "aegis-dfm-test/revamped/Base_Test.sol";
 
 import { IERC20 } from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import { IERC20Metadata } from "@openzeppelin/contracts/token/ERC20/extensions/IERC20Metadata.sol";
-import { Math } from "@openzeppelin/contracts/utils/math/Math.sol";
 
 import { PoolManager } from "@uniswap/v4-core/src/PoolManager.sol";
-import { IPoolManager } from "@uniswap/v4-core/src/interfaces/IPoolManager.sol";
 import { PoolKey } from "@uniswap/v4-core/src/types/PoolKey.sol";
 import { PoolId, PoolIdLibrary } from "@uniswap/v4-core/src/types/PoolId.sol";
 import { Currency, CurrencyLibrary } from "@uniswap/v4-core/src/types/Currency.sol";
@@ -22,15 +20,11 @@ import { LPFeeLibrary } from "@uniswap/v4-core/src/libraries/LPFeeLibrary.sol";
 
 import { IPositionManager } from "@uniswap/v4-periphery/src/interfaces/IPositionManager.sol";
 import { HookMiner } from "@uniswap/v4-periphery/src/utils/HookMiner.sol";
-import { LiquidityAmounts } from "aegis-dfm/libraries/LiquidityAmounts.sol";
-import { PositionInfo, PositionInfoLibrary } from "@uniswap/v4-periphery/src/libraries/PositionInfoLibrary.sol";
-
 import { UniversalRouter } from "@uniswap/universal-router/contracts/UniversalRouter.sol";
 import { RouterParameters } from "@uniswap/universal-router/contracts/types/RouterParameters.sol";
 import { IUniversalRouter } from "../../../contracts/interfaces/external/IUniversalRouter.sol";
 
 import { AegisDFF } from "../../../contracts/AegisDFF.sol";
-import { AegisTypes } from "../../../contracts/libraries/AegisTypes.sol";
 
 import { AegisEngine } from "@solo-labs/aegis-engine/contracts/AegisEngine.sol";
 import { VaultRegistry } from "@solo-labs/aegis-engine/contracts/VaultRegistry.sol";
@@ -40,17 +34,12 @@ import { LimitOrderManager } from "@solo-labs/aegis-engine/contracts/LimitOrderM
 import { VariableInterestRate } from "@solo-labs/aegis-engine/contracts/VariableInterestRate.sol";
 import { AegisHook } from "@solo-labs/aegis-engine/contracts/AegisHook.sol";
 import { AegisRouterV1 } from "@solo-labs/aegis-engine/contracts/AegisRouterV1.sol";
-import { IAegisRouterV1 } from "@solo-labs/aegis-engine/contracts/interfaces/IAegisRouterV1.sol";
-import { AegisRouterActions } from "@solo-labs/aegis-engine/contracts/libraries/router/AegisRouterActions.sol";
-
-import { MockERC20 } from "../../../vendor/solmate/src/test/utils/mocks/MockERC20.sol";
 
 import "forge-std/console2.sol";
 
 contract AegisDFFSlippageProtectionTest is Base_Test {
   using PoolIdLibrary for PoolKey;
   using CurrencyLibrary for Currency;
-  using PositionInfoLibrary for PositionInfo;
 
   AegisDFF internal vault;
   AegisEngine internal engine;

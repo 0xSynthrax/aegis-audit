@@ -26,7 +26,6 @@ import { PositionInfo, PositionInfoLibrary } from "@uniswap/v4-periphery/src/lib
 import "forge-std/console.sol";
 
 import { AegisDFF } from "../../../contracts/AegisDFF.sol";
-import { AegisTypes } from "../../../contracts/libraries/AegisTypes.sol";
 
 import { AegisEngine } from "@solo-labs/aegis-engine/contracts/AegisEngine.sol";
 import { VaultRegistry } from "@solo-labs/aegis-engine/contracts/VaultRegistry.sol";

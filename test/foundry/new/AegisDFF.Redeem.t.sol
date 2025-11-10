@@ -8,12 +8,10 @@ import { IERC20Metadata } from "@openzeppelin/contracts/token/ERC20/extensions/I
 import { Math } from "@openzeppelin/contracts/utils/math/Math.sol";
 
 import { PoolManager } from "@uniswap/v4-core/src/PoolManager.sol";
-import { IPoolManager } from "@uniswap/v4-core/src/interfaces/IPoolManager.sol";
 import { PoolKey } from "@uniswap/v4-core/src/types/PoolKey.sol";
 import { PoolId, PoolIdLibrary } from "@uniswap/v4-core/src/types/PoolId.sol";
 import { Currency, CurrencyLibrary } from "@uniswap/v4-core/src/types/Currency.sol";
 import { TickMath } from "@uniswap/v4-core/src/libraries/TickMath.sol";
-import { StateLibrary } from "@uniswap/v4-core/src/libraries/StateLibrary.sol";
 import { Hooks } from "@uniswap/v4-core/src/libraries/Hooks.sol";
 import { IHooks } from "@uniswap/v4-core/src/interfaces/IHooks.sol";
 import { SwapParams } from "@uniswap/v4-core/src/types/PoolOperation.sol";
@@ -22,15 +20,12 @@ import { LPFeeLibrary } from "@uniswap/v4-core/src/libraries/LPFeeLibrary.sol";
 
 import { IPositionManager } from "@uniswap/v4-periphery/src/interfaces/IPositionManager.sol";
 import { HookMiner } from "@uniswap/v4-periphery/src/utils/HookMiner.sol";
-import { LiquidityAmounts } from "aegis-dfm/libraries/LiquidityAmounts.sol";
-import { PositionInfo, PositionInfoLibrary } from "@uniswap/v4-periphery/src/libraries/PositionInfoLibrary.sol";
 
 import { UniversalRouter } from "@uniswap/universal-router/contracts/UniversalRouter.sol";
 import { RouterParameters } from "@uniswap/universal-router/contracts/types/RouterParameters.sol";
 import { IUniversalRouter } from "../../../contracts/interfaces/external/IUniversalRouter.sol";
 
 import { AegisDFF } from "../../../contracts/AegisDFF.sol";
-import { AegisTypes } from "../../../contracts/libraries/AegisTypes.sol";
 import { MAX_BPS, POSITIONS_FEE_BPS, OTHER_FEE_BPS } from "../../../contracts/libraries/Constants.sol";
 
 import { AegisEngine } from "@solo-labs/aegis-engine/contracts/AegisEngine.sol";
@@ -41,17 +36,12 @@ import { LimitOrderManager } from "@solo-labs/aegis-engine/contracts/LimitOrderM
 import { VariableInterestRate } from "@solo-labs/aegis-engine/contracts/VariableInterestRate.sol";
 import { AegisHook } from "@solo-labs/aegis-engine/contracts/AegisHook.sol";
 import { AegisRouterV1 } from "@solo-labs/aegis-engine/contracts/AegisRouterV1.sol";
-import { IAegisRouterV1 } from "@solo-labs/aegis-engine/contracts/interfaces/IAegisRouterV1.sol";
-import { AegisRouterActions } from "@solo-labs/aegis-engine/contracts/libraries/router/AegisRouterActions.sol";
-
-import { MockERC20 } from "../../../vendor/solmate/src/test/utils/mocks/MockERC20.sol";
 
 import "forge-std/console2.sol";
 
 contract AegisDFFRedemptionFlowTest is Base_Test {
   using PoolIdLibrary for PoolKey;
   using CurrencyLibrary for Currency;
-  using PositionInfoLibrary for PositionInfo;
 
   AegisDFF internal vault;
   AegisEngine internal engine;
