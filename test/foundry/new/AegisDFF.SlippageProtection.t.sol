@@ -177,7 +177,6 @@ contract AegisDFFSlippageProtectionTest is Base_Test {
       block.timestamp + 1,
       manager,
       IPositionManager(address(lpm)),
-      router,
       IUniversalRouter(address(universalRouter))
     );
 
@@ -186,9 +185,11 @@ contract AegisDFFSlippageProtectionTest is Base_Test {
     vault.acceptOwnership();
 
     vm.prank(owner);
-    vault.setSpotHook(address(spot), true);
+    vault.setAegisRouter(router);
     vm.prank(owner);
-    vault.setEngineHook(address(engineHook), true);
+    vault.setV1Hook(IHooks(address(spot)), true);
+    vm.prank(owner);
+    vault.setV2Hook(IHooks(address(engineHook)), true);
 
     dfmKey = poolKey;
     vm.prank(owner);
@@ -208,8 +209,8 @@ contract AegisDFFSlippageProtectionTest is Base_Test {
     deal(agToken, address(vault), 5e24);
 
     vm.startPrank(owner);
-    vault.approvePermit2Token(agToken, type(uint160).max, type(uint48).max);
-    vault.approvePermit2Token(blueToken, type(uint160).max, type(uint48).max);
+    vault.approveToken(agToken);
+    vault.approveToken(blueToken);
     vm.stopPrank();
 
     deal(blueToken, user1, SWAP_AMOUNT * 4);
@@ -217,9 +218,9 @@ contract AegisDFFSlippageProtectionTest is Base_Test {
     IERC20(blueToken).approve(address(swapRouter), type(uint256).max);
 
     vm.prank(owner);
-    vault.setRebalanceTwapGuard(0, 0);
+    vault.setRebalanceTwapMaxTicks(0);
     vm.prank(owner);
-    vault.setRedeemTwapGuard(0, 0, 0);
+    vault.setRedeemTwapMaxTicks(0);
 
     uint256 initialShares = vault.balanceOf(address(this));
     vault.transfer(owner, initialShares);
@@ -242,9 +243,9 @@ contract AegisDFFSlippageProtectionTest is Base_Test {
     vm.roll(block.number + 1);
 
     vm.prank(owner);
-    vault.rebalanceFullRange(dfmPid);
+    vault.rebalanceFullRange(dfmPid, false);
     vm.prank(owner);
-    vault.rebalanceFullRange(enginePid);
+    vault.rebalanceFullRange(enginePid, false);
 
     deal(agToken, address(vault), IERC20(agToken).balanceOf(address(vault)) + 2e24);
   }
@@ -276,7 +277,18 @@ contract AegisDFFSlippageProtectionTest is Base_Test {
   // -------------------------------------------------------------------------
 
   function testRedeemToAgStaticCallWithSlippageProtection() public {
+    // Add some idle tokens to the vault to test idle coin withdrawal
+    deal(agToken, address(vault), IERC20(agToken).balanceOf(address(vault)) + 5e23); // Add 500 AG
+    deal(blueToken, address(vault), IERC20(blueToken).balanceOf(address(vault)) + 1e22); // Add 10 Blue
+    
     uint256 sharesToRedeem = vault.totalSupply() / 100; // 1% of supply
+    uint256 totalSupply = vault.totalSupply();
+    
+    // Record vault's idle token balances before
+    uint256 vaultAgBalanceBefore = IERC20(agToken).balanceOf(address(vault));
+    uint256 vaultBlueBalanceBefore = IERC20(blueToken).balanceOf(address(vault));
+    console2.log("Vault idle AG balance before:", vaultAgBalanceBefore);
+    console2.log("Vault idle Blue balance before:", vaultBlueBalanceBefore);
     
     // Take snapshot for static call simulation
     uint256 snapshot = vm.snapshot();
@@ -293,25 +305,67 @@ contract AegisDFFSlippageProtectionTest is Base_Test {
     uint256 minAmountOut = (expectedAssets * 997) / 1000;
     console2.log("Min amount with 0.3% slippage:", minAmountOut);
     
+    // Record balance before redemption
+    uint256 ownerAgBalanceBefore = IERC20(agToken).balanceOf(owner);
+    
     // Execute with slippage protection
     vm.prank(owner);
     uint256 actualAssets = vault.redeem(sharesToRedeem, owner, owner, minAmountOut);
     
     console2.log("Actual AG received:", actualAssets);
     
+    // Verify wallet balance increased by the returned amount
+    uint256 ownerAgBalanceAfter = IERC20(agToken).balanceOf(owner);
+    assertEq(ownerAgBalanceAfter - ownerAgBalanceBefore, actualAssets, "Owner wallet should receive exact returned amount");
+    
+    // Check vault's idle token balances after
+    uint256 vaultAgBalanceAfter = IERC20(agToken).balanceOf(address(vault));
+    uint256 vaultBlueBalanceAfter = IERC20(blueToken).balanceOf(address(vault));
+    console2.log("Vault idle AG balance after:", vaultAgBalanceAfter);
+    console2.log("Vault idle Blue balance after:", vaultBlueBalanceAfter);
+    
+    // Verify idle coins were withdrawn proportionally (no fee for redeemToAsset)
+    uint256 netBps = 10000; // 100% goes to redeemer (no fee)
+    if (vaultAgBalanceBefore > 0) {
+      uint256 expectedIdleReduction = (vaultAgBalanceBefore * sharesToRedeem * netBps) / (totalSupply * 10000);
+      uint256 actualIdleReduction = vaultAgBalanceBefore - vaultAgBalanceAfter;
+      console2.log("Idle AG - Expected reduction:", expectedIdleReduction);
+      console2.log("Idle AG - Actual reduction:", actualIdleReduction);
+      assertApproxEqRel(actualIdleReduction, expectedIdleReduction, 1e15, "Idle AG should be withdrawn proportionally");
+    }
+    
+    if (vaultBlueBalanceBefore > 0) {
+      uint256 expectedIdleReduction = (vaultBlueBalanceBefore * sharesToRedeem * netBps) / (totalSupply * 10000);
+      uint256 actualIdleReduction = vaultBlueBalanceBefore - vaultBlueBalanceAfter;
+      console2.log("Idle Blue - Expected reduction:", expectedIdleReduction);
+      console2.log("Idle Blue - Actual reduction:", actualIdleReduction);
+      assertApproxEqRel(actualIdleReduction, expectedIdleReduction, 1e15, "Idle Blue should be withdrawn proportionally");
+    }
+    
     assertGe(actualAssets, minAmountOut, "Should meet slippage protection");
     assertApproxEqRel(actualAssets, expectedAssets, 1e15, "Should be within 0.1% of prediction");
   }
 
   function testRedeemToOtherStaticCallWithSlippageProtection() public {
+    // Add some idle tokens to the vault to test idle coin withdrawal
+    deal(agToken, address(vault), IERC20(agToken).balanceOf(address(vault)) + 5e23); // Add 500 AG
+    deal(blueToken, address(vault), IERC20(blueToken).balanceOf(address(vault)) + 1e22); // Add 10 Blue
+    
     uint256 sharesToRedeem = vault.totalSupply() / 50; // 2% of supply
+    uint256 totalSupply = vault.totalSupply();
+    
+    // Record vault's idle token balances before
+    uint256 vaultAgBalanceBefore = IERC20(agToken).balanceOf(address(vault));
+    uint256 vaultBlueBalanceBefore = IERC20(blueToken).balanceOf(address(vault));
+    console2.log("Vault idle AG balance before:", vaultAgBalanceBefore);
+    console2.log("Vault idle Blue balance before:", vaultBlueBalanceBefore);
     
     // Take snapshot for static call simulation
     uint256 snapshot = vm.snapshot();
     
     // Simulate the call to predict output
     vm.prank(owner);
-    uint256 expectedBlue = vault.redeemToOther(sharesToRedeem, owner, owner, blueToken);
+    uint256 expectedBlue = vault.redeemToOther(sharesToRedeem, owner, owner, Currency.wrap(blueToken), 0);
     console2.log("Static call predicted Blue:", expectedBlue);
     
     // Revert to snapshot
@@ -321,25 +375,93 @@ contract AegisDFFSlippageProtectionTest is Base_Test {
     uint256 minAmountOut = (expectedBlue * 997) / 1000;
     console2.log("Min amount with 0.3% slippage:", minAmountOut);
     
+    // Record balance before redemption
+    uint256 balanceBefore = IERC20(blueToken).balanceOf(owner);
+    
     // Execute with slippage protection
     vm.prank(owner);
-    uint256 actualBlue = vault.redeemToOther(sharesToRedeem, owner, owner, blueToken, minAmountOut);
+    uint256 actualBlue = vault.redeemToOther(sharesToRedeem, owner, owner, Currency.wrap(blueToken), minAmountOut);
     
     console2.log("Actual Blue received:", actualBlue);
+    
+    // Verify wallet balance increased by the returned amount
+    uint256 balanceAfter = IERC20(blueToken).balanceOf(owner);
+    assertEq(balanceAfter - balanceBefore, actualBlue, "Owner wallet should receive exact returned amount");
+    
+    // Check vault's idle token balances after
+    uint256 vaultAgBalanceAfter = IERC20(agToken).balanceOf(address(vault));
+    uint256 vaultBlueBalanceAfter = IERC20(blueToken).balanceOf(address(vault));
+    console2.log("Vault idle AG balance after:", vaultAgBalanceAfter);
+    console2.log("Vault idle Blue balance after:", vaultBlueBalanceAfter);
+    
+    // Verify idle coins were withdrawn proportionally (accounting for 5% fee: netBps = 9500)
+    uint256 netBps = 9500; // 95% goes to redeemer (5% fee for redeemToOther)
+    if (vaultAgBalanceBefore > 0) {
+      uint256 expectedIdleReduction = (vaultAgBalanceBefore * sharesToRedeem * netBps) / (totalSupply * 10000);
+      uint256 actualIdleReduction = vaultAgBalanceBefore - vaultAgBalanceAfter;
+      console2.log("Idle AG - Expected reduction:", expectedIdleReduction);
+      console2.log("Idle AG - Actual reduction:", actualIdleReduction);
+      assertApproxEqRel(actualIdleReduction, expectedIdleReduction, 1e15, "Idle AG should be withdrawn proportionally");
+    }
+    
+    if (vaultBlueBalanceBefore > 0) {
+      uint256 expectedIdleReduction = (vaultBlueBalanceBefore * sharesToRedeem * netBps) / (totalSupply * 10000);
+      uint256 actualIdleReduction = vaultBlueBalanceBefore - vaultBlueBalanceAfter;
+      console2.log("Idle Blue - Expected reduction:", expectedIdleReduction);
+      console2.log("Idle Blue - Actual reduction:", actualIdleReduction);
+      assertApproxEqRel(actualIdleReduction, expectedIdleReduction, 1e15, "Idle Blue should be withdrawn proportionally");
+    }
     
     assertGe(actualBlue, minAmountOut, "Should meet slippage protection");
     assertApproxEqRel(actualBlue, expectedBlue, 1e15, "Should be within 0.1% of prediction");
   }
 
   function testRedeemFromPositionsStaticCallWithSlippageProtection() public {
+    // Add some idle tokens to the vault to test idle coin withdrawal
+    deal(agToken, address(vault), IERC20(agToken).balanceOf(address(vault)) + 5e23); // Add 500 AG
+    deal(blueToken, address(vault), IERC20(blueToken).balanceOf(address(vault)) + 1e22); // Add 10 Blue
+    
     uint256 sharesToRedeem = vault.totalSupply() / 100; // 1% of supply
+    uint256 totalSupply = vault.totalSupply();
+    
+    console2.log("=== BEFORE REDEMPTION ===");
+    console2.log("Total supply:", totalSupply);
+    console2.log("Shares to redeem:", sharesToRedeem);
+    console2.log("Redemption percentage:", (sharesToRedeem * 10000) / totalSupply, "bps");
+    
+    // Record vault's idle token balances
+    uint256 vaultAgBalanceBefore = IERC20(agToken).balanceOf(address(vault));
+    uint256 vaultBlueBalanceBefore = IERC20(blueToken).balanceOf(address(vault));
+    console2.log("Vault idle AG balance before:", vaultAgBalanceBefore);
+    console2.log("Vault idle Blue balance before:", vaultBlueBalanceBefore);
+    
+    // Record DFM pool NFT positions (V1 hook uses NFT positions for both base and limit)
+    (uint256 dfmBaseBefore, uint256 dfmLimitBefore) = vault.getPoolPositions(dfmPid);
+    uint128 dfmBaseLiqBefore = dfmBaseBefore != 0 ? lpm.getPositionLiquidity(dfmBaseBefore) : 0;
+    uint128 dfmLimitLiqBefore = dfmLimitBefore != 0 ? lpm.getPositionLiquidity(dfmLimitBefore) : 0;
+    
+    console2.log("DFM base liquidity before:", dfmBaseLiqBefore);
+    console2.log("DFM limit liquidity before:", dfmLimitLiqBefore);
+    
+    // Record engine pool: base position = engine shares, limit position = NFT
+    (uint256 engineBaseBefore, uint256 engineLimitBefore) = vault.getPoolPositions(enginePid);
+    uint128 engineLimitLiqBefore = engineLimitBefore != 0 ? lpm.getPositionLiquidity(engineLimitBefore) : 0;
+    
+    uint256 engineSharesBefore = 0;
+    if (address(vault.AEGIS_ENGINE()) != address(0)) {
+      uint256 engineShareId = uint256(PoolId.unwrap(enginePid));
+      engineSharesBefore = vault.AEGIS_ENGINE().balanceOf(address(vault), engineShareId);
+      console2.log("Engine shares (base liquidity) before:", engineSharesBefore);
+    }
+    console2.log("Engine limit liquidity before:", engineLimitLiqBefore);
     
     // Take snapshot for static call simulation
     uint256 snapshot = vm.snapshot();
     
     // Simulate the call to predict output
     vm.prank(owner);
-    (address[] memory expectedTokens, uint256[] memory expectedAmounts) = vault.redeemFromPositions(sharesToRedeem, owner, owner);
+    uint256[] memory minAmounts1 = new uint256[](0);
+    (Currency[] memory expectedTokens, uint256[] memory expectedAmounts) = vault.redeemFromPositions(sharesToRedeem, owner, owner, minAmounts1);
     
     console2.log("Static call predicted tokens:", expectedTokens.length);
     for (uint256 i = 0; i < expectedTokens.length; i++) {
@@ -358,13 +480,93 @@ contract AegisDFFSlippageProtectionTest is Base_Test {
     
     // Execute with slippage protection
     vm.prank(owner);
-    (address[] memory actualTokens, uint256[] memory actualAmounts) = vault.redeemFromPositions(sharesToRedeem, owner, owner, minAmountsOut);
+    (Currency[] memory actualTokens, uint256[] memory actualAmounts) = vault.redeemFromPositions(sharesToRedeem, owner, owner, minAmountsOut);
     
     assertEq(actualTokens.length, expectedTokens.length, "Token count should match");
     for (uint256 i = 0; i < actualAmounts.length; i++) {
       console2.log("Actual token", i, "amount:", actualAmounts[i]);
       assertGe(actualAmounts[i], minAmountsOut[i], "Should meet slippage protection");
       assertApproxEqRel(actualAmounts[i], expectedAmounts[i], 1e15, "Should be within 0.1% of prediction");
+    }
+    
+    console2.log("=== AFTER REDEMPTION ===");
+    
+    // Check vault's idle token balances after
+    uint256 vaultAgBalanceAfter = IERC20(agToken).balanceOf(address(vault));
+    uint256 vaultBlueBalanceAfter = IERC20(blueToken).balanceOf(address(vault));
+    console2.log("Vault idle AG balance after:", vaultAgBalanceAfter);
+    console2.log("Vault idle Blue balance after:", vaultBlueBalanceAfter);
+    
+    // Check DFM pool NFT positions after
+    (uint256 dfmBaseAfter, uint256 dfmLimitAfter) = vault.getPoolPositions(dfmPid);
+    uint128 dfmBaseLiqAfter = dfmBaseAfter != 0 ? lpm.getPositionLiquidity(dfmBaseAfter) : 0;
+    uint128 dfmLimitLiqAfter = dfmLimitAfter != 0 ? lpm.getPositionLiquidity(dfmLimitAfter) : 0;
+    
+    // Check engine pool: limit position NFT and engine shares
+    (uint256 engineBaseAfter, uint256 engineLimitAfter) = vault.getPoolPositions(enginePid);
+    uint128 engineLimitLiqAfter = engineLimitAfter != 0 ? lpm.getPositionLiquidity(engineLimitAfter) : 0;
+    
+    uint256 engineSharesAfter = 0;
+    if (address(vault.AEGIS_ENGINE()) != address(0)) {
+      uint256 engineShareId = uint256(PoolId.unwrap(enginePid));
+      engineSharesAfter = vault.AEGIS_ENGINE().balanceOf(address(vault), engineShareId);
+      console2.log("Engine shares (base liquidity) after:", engineSharesAfter);
+    }
+    console2.log("Engine limit liquidity after:", engineLimitLiqAfter);
+    
+    // Verify each position was reduced proportionally (accounting for 2.5% fee: netBps = 9750)
+    uint256 netBps = 9750; // 97.5% goes to redeemer
+    console2.log("=== PROPORTIONAL VERIFICATION (net 97.5% after 2.5% fee) ===");
+    
+    // Verify idle coins were withdrawn proportionally
+    if (vaultAgBalanceBefore > 0) {
+      uint256 expectedIdleReduction = (vaultAgBalanceBefore * sharesToRedeem * netBps) / (totalSupply * 10000);
+      uint256 actualIdleReduction = vaultAgBalanceBefore - vaultAgBalanceAfter;
+      console2.log("Idle AG - Expected:", expectedIdleReduction);
+      console2.log("Idle AG - Actual:", actualIdleReduction);
+      assertApproxEqRel(actualIdleReduction, expectedIdleReduction, 1e15, "Idle AG should be withdrawn proportionally");
+    }
+    
+    if (vaultBlueBalanceBefore > 0) {
+      uint256 expectedIdleReduction = (vaultBlueBalanceBefore * sharesToRedeem * netBps) / (totalSupply * 10000);
+      uint256 actualIdleReduction = vaultBlueBalanceBefore - vaultBlueBalanceAfter;
+      console2.log("Idle Blue - Expected:", expectedIdleReduction);
+      console2.log("Idle Blue - Actual:", actualIdleReduction);
+      assertApproxEqRel(actualIdleReduction, expectedIdleReduction, 1e15, "Idle Blue should be withdrawn proportionally");
+    }
+    
+    // DFM pool - both base and limit are NFT positions
+    if (dfmBaseLiqBefore > 0) {
+      uint256 expectedReduction = (uint256(dfmBaseLiqBefore) * sharesToRedeem * netBps) / (totalSupply * 10000);
+      uint256 actualReduction = dfmBaseLiqBefore - dfmBaseLiqAfter;
+      console2.log("DFM base NFT - Expected:", expectedReduction);
+      console2.log("DFM base NFT - Actual:", actualReduction);
+      assertApproxEqRel(actualReduction, expectedReduction, 1e15, "DFM base position should be reduced proportionally");
+    }
+    
+    if (dfmLimitLiqBefore > 0) {
+      uint256 expectedReduction = (uint256(dfmLimitLiqBefore) * sharesToRedeem * netBps) / (totalSupply * 10000);
+      uint256 actualReduction = dfmLimitLiqBefore - dfmLimitLiqAfter;
+      console2.log("DFM limit NFT - Expected:", expectedReduction);
+      console2.log("DFM limit NFT - Actual:", actualReduction);
+      assertApproxEqRel(actualReduction, expectedReduction, 1e15, "DFM limit position should be reduced proportionally");
+    }
+    
+    // Engine pool - base is engine shares, limit is NFT position
+    if (engineSharesBefore > 0) {
+      uint256 expectedShareReduction = (engineSharesBefore * sharesToRedeem * netBps) / (totalSupply * 10000);
+      uint256 actualShareReduction = engineSharesBefore - engineSharesAfter;
+      console2.log("Engine base (shares) - Expected:", expectedShareReduction);
+      console2.log("Engine base (shares) - Actual:", actualShareReduction);
+      assertApproxEqRel(actualShareReduction, expectedShareReduction, 1e15, "Engine base (shares) should be reduced proportionally");
+    }
+    
+    if (engineLimitLiqBefore > 0) {
+      uint256 expectedReduction = (uint256(engineLimitLiqBefore) * sharesToRedeem * netBps) / (totalSupply * 10000);
+      uint256 actualReduction = engineLimitLiqBefore - engineLimitLiqAfter;
+      console2.log("Engine limit NFT - Expected:", expectedReduction);
+      console2.log("Engine limit NFT - Actual:", actualReduction);
+      assertApproxEqRel(actualReduction, expectedReduction, 1e15, "Engine limit NFT position should be reduced proportionally");
     }
   }
 
@@ -450,7 +652,7 @@ contract AegisDFFSlippageProtectionTest is Base_Test {
       
       // Static call to estimate
       vm.prank(owner);
-      uint256 estimatedBlue = vault.redeemToOther(tryShares, owner, owner, blueToken);
+      uint256 estimatedBlue = vault.redeemToOther(tryShares, owner, owner, Currency.wrap(blueToken), 0);
       console2.log("Try shares:", tryShares, "| Estimated Blue:", estimatedBlue);
       
       // Revert snapshot
@@ -482,7 +684,7 @@ contract AegisDFFSlippageProtectionTest is Base_Test {
     
     uint256 blueBefore = IERC20(blueToken).balanceOf(owner);
     vm.prank(owner);
-    uint256 actualBlue = vault.redeemToOther(bestShares, owner, owner, blueToken, minAmountOut);
+    uint256 actualBlue = vault.redeemToOther(bestShares, owner, owner, Currency.wrap(blueToken), minAmountOut);
     uint256 blueAfter = IERC20(blueToken).balanceOf(owner);
     
     console2.log("Actual Blue received:", actualBlue);
