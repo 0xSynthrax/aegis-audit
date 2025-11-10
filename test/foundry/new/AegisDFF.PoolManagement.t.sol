@@ -22,6 +22,7 @@ import { IOracleManager } from "@solo-labs/aegis-engine/contracts/interfaces/IOr
 
 import { AegisTypes } from "../../../contracts/libraries/AegisTypes.sol";
 import { IAegisErrors } from "../../../contracts/interfaces/IAegisErrors.sol";
+import { MAX_TWAP_PERIOD, MAX_TICK_DEVIATION } from "../../../contracts/libraries/Constants.sol";
 
 /// @dev Minimal IAegisHook implementation that reports a missing engine for revert testing.
 contract MockHookNoEngine is IAegisHook {
@@ -159,68 +160,138 @@ contract AegisDFFPoolManagementTest is AegisDFFRebalanceFlowTest {
     assertEq(vault.poolCount(), 0, "pool registry not reset");
   }
 
-  function test_setSpotHookTogglesConfiguration() public {
-    (bool allowed, AegisTypes.HookVariant variant, address engineAddr) = vault.hookConfigs(address(spot));
-    assertTrue(allowed);
-    assertEq(uint256(variant), uint256(AegisTypes.HookVariant.DFM));
+  // Override inherited test that requires pools to be present
+  // This test is meant for RebalanceFlow, not PoolManagement which starts with empty registry
+  function test_seedSwapAndRebalanceDFMAndEngine() public override {
+    // Add pools back for this inherited test
+    vm.startPrank(owner);
+    vault.addPool(poolKey);
+    vault.addPool(engineKey);
+    vm.stopPrank();
+    
+    // Call parent implementation
+    super.test_seedSwapAndRebalanceDFMAndEngine();
+  }
+
+  function test_setV1HookTogglesConfiguration() public {
+    (AegisTypes.HookVariant variant, address engineAddr) = vault.hookConfigs(IHooks(address(spot)));
+    assertEq(uint256(variant), uint256(AegisTypes.HookVariant.V1));
     assertEq(engineAddr, address(0));
 
     vm.prank(owner);
-    vault.setSpotHook(address(spot), false);
+    vault.setV1Hook(IHooks(address(spot)), false);
 
-    (allowed,, engineAddr) = vault.hookConfigs(address(spot));
-    assertFalse(allowed);
+    (variant, engineAddr) = vault.hookConfigs(IHooks(address(spot)));
+    assertEq(uint256(variant), uint256(AegisTypes.HookVariant.None));
     assertEq(engineAddr, address(0));
 
     vm.prank(owner);
-    vault.setSpotHook(address(spot), true);
+    vault.setV1Hook(IHooks(address(spot)), true);
 
-    (allowed, variant, engineAddr) = vault.hookConfigs(address(spot));
-    assertTrue(allowed);
-    assertEq(uint256(variant), uint256(AegisTypes.HookVariant.DFM));
+    (variant, engineAddr) = vault.hookConfigs(IHooks(address(spot)));
+    assertEq(uint256(variant), uint256(AegisTypes.HookVariant.V1));
     assertEq(engineAddr, address(0));
   }
 
-  function test_setSpotHookZeroAddressReverts() public {
+  function test_setV1HookZeroAddressReverts() public {
     vm.expectRevert(IAegisErrors.InvalidHook.selector);
     vm.prank(owner);
-    vault.setSpotHook(address(0), true);
+    vault.setV1Hook(IHooks(address(0)), true);
   }
 
-  function test_setEngineHookTogglesConfiguration() public {
-    (bool allowed, AegisTypes.HookVariant variant, address engineAddr) = vault.hookConfigs(address(engineHook));
-    assertTrue(allowed);
-    assertEq(uint256(variant), uint256(AegisTypes.HookVariant.Engine));
+  function test_setV2HookTogglesConfiguration() public {
+    (AegisTypes.HookVariant variant, address engineAddr) = vault.hookConfigs(IHooks(address(engineHook)));
+    assertEq(uint256(variant), uint256(AegisTypes.HookVariant.V2));
     assertEq(engineAddr, address(engine));
 
     vm.prank(owner);
-    vault.setEngineHook(address(engineHook), false);
+    vault.setV2Hook(IHooks(address(engineHook)), false);
 
-    (allowed,, engineAddr) = vault.hookConfigs(address(engineHook));
-    assertFalse(allowed);
+    (variant, engineAddr) = vault.hookConfigs(IHooks(address(engineHook)));
+    assertEq(uint256(variant), uint256(AegisTypes.HookVariant.None));
     assertEq(engineAddr, address(0));
 
     vm.prank(owner);
-    vault.setEngineHook(address(engineHook), true);
+    vault.setV2Hook(IHooks(address(engineHook)), true);
 
-    (allowed, variant, engineAddr) = vault.hookConfigs(address(engineHook));
-    assertTrue(allowed);
-    assertEq(uint256(variant), uint256(AegisTypes.HookVariant.Engine));
+    (variant, engineAddr) = vault.hookConfigs(IHooks(address(engineHook)));
+    assertEq(uint256(variant), uint256(AegisTypes.HookVariant.V2));
     assertEq(engineAddr, address(engine));
   }
 
-  function test_setEngineHookZeroAddressReverts() public {
+  function test_setV2HookZeroAddressReverts() public {
     vm.expectRevert(IAegisErrors.InvalidHook.selector);
     vm.prank(owner);
-    vault.setEngineHook(address(0), true);
+    vault.setV2Hook(IHooks(address(0)), true);
   }
 
-  function test_setEngineHookRevertsWhenEngineMissing() public {
+  function test_setTwapPeriodsUpdatesConfig() public {
+    vm.prank(owner);
+    vault.setTwapPeriods(120, 600);
+
+    assertEq(vault.twapPeriod(), uint32(120));
+    assertEq(vault.auxTwapPeriod(), uint32(600));
+  }
+
+  function test_setTwapPeriodsNonOwnerReverts() public {
+    vm.expectRevert();
+    vm.prank(user1);
+    vault.setTwapPeriods(90, 450);
+  }
+
+  function test_setTwapPeriodsRevertsWhenExceedingLimit() public {
+    uint32 invalidPrimary = MAX_TWAP_PERIOD + 1;
+    uint32 invalidAux = MAX_TWAP_PERIOD + 1;
+
+    vm.expectRevert(IAegisErrors.InvalidTwapPeriod.selector);
+    vm.prank(owner);
+    vault.setTwapPeriods(invalidPrimary, 300);
+
+    vm.expectRevert(IAegisErrors.InvalidTwapPeriod.selector);
+    vm.prank(owner);
+    vault.setTwapPeriods(60, invalidAux);
+  }
+
+  function test_setRebalanceTwapMaxTicksUpdatesConfig() public {
+    vm.prank(owner);
+    vault.setRebalanceTwapMaxTicks(42);
+
+    assertEq(vault.rebalanceTwapMaxTicks(), uint24(42));
+  }
+
+  function test_setRebalanceTwapMaxTicksRevertsWhenExceedingLimit() public {
+    uint24 invalidTicks = MAX_TICK_DEVIATION + 1;
+
+    vm.expectRevert(IAegisErrors.InvalidTickDeviation.selector);
+    vm.prank(owner);
+    vault.setRebalanceTwapMaxTicks(invalidTicks);
+  }
+
+  function test_setRedeemTwapMaxTicksUpdatesConfig() public {
+    assertEq(vault.redeemTwapMaxTicks(), uint24(100));
+
+    vm.prank(owner);
+    vault.setRedeemTwapMaxTicks(150);
+
+    assertEq(vault.redeemTwapMaxTicks(), uint24(150));
+  }
+
+  function test_setRedeemTwapMaxTicksRevertsWhenExceedingLimit() public {
+    uint24 invalidTicks = MAX_TICK_DEVIATION + 1;
+
+    vm.expectRevert(IAegisErrors.InvalidTickDeviation.selector);
+    vm.prank(owner);
+    vault.setRedeemTwapMaxTicks(invalidTicks);
+  }
+
+  function test_setV2HookRevertsWhenEngineMissing() public {
     MockHookNoEngine hook = new MockHookNoEngine();
 
-    vm.expectRevert(IAegisErrors.EngineMissing.selector);
+    // Since setAegisRouter was called in parent setUp, we get EngineMismatch (not EngineMissing)
+    // because the hook's engine address(0) doesn't match the stored engine
+    vm.expectRevert(IAegisErrors.EngineMismatch.selector);
     vm.prank(owner);
-    vault.setEngineHook(address(hook), true);
+    vault.setV2Hook(IHooks(address(hook)), true);
   }
 
   function test_addPoolRegistersSpotPool() public {
@@ -233,25 +304,23 @@ contract AegisDFFPoolManagementTest is AegisDFFRebalanceFlowTest {
     assertEq(vault.poolIndex(pid), 0);
     assertEq(PoolId.unwrap(vault.poolIds(0)), PoolId.unwrap(pid));
 
-    AegisTypes.PoolSlot memory slot = vault.pools(pid);
+    AegisTypes.PoolData memory slot = vault.pools(pid);
     assertTrue(slot.used);
-    assertEq(uint256(slot.variant), uint256(AegisTypes.HookVariant.DFM));
-    assertEq(slot.engine, address(0));
+    assertEq(uint256(slot.variant), uint256(AegisTypes.HookVariant.V1));
   }
 
   function test_addPoolRegistersEnginePool() public {
     vm.prank(owner);
     (PoolId pid,) = vault.addPool(engineKey);
 
-    AegisTypes.PoolSlot memory slot = vault.pools(pid);
+    AegisTypes.PoolData memory slot = vault.pools(pid);
     assertTrue(slot.used);
-    assertEq(uint256(slot.variant), uint256(AegisTypes.HookVariant.Engine));
-    assertEq(slot.engine, address(engine));
+    assertEq(uint256(slot.variant), uint256(AegisTypes.HookVariant.V2));
   }
 
   function test_addPoolRevertsWhenHookNotAllowed() public {
     vm.prank(owner);
-    vault.setSpotHook(address(spot), false);
+    vault.setV1Hook(IHooks(address(spot)), false);
 
     vm.expectRevert(IAegisErrors.HookNotAllowed.selector);
     vm.prank(owner);
@@ -274,6 +343,15 @@ contract AegisDFFPoolManagementTest is AegisDFFRebalanceFlowTest {
     vault.addPool(key);
   }
 
+  function test_addPoolRevertsWhenNotInitialized() public {
+    MockERC20 altToken = new MockERC20("ALT_UNINIT", "ALT_UNINIT", 18);
+    PoolKey memory uninitialized = _spotPoolWithToken(altToken, int24(30));
+
+    vm.expectRevert(IAegisErrors.PoolNotInitialized.selector);
+    vm.prank(owner);
+    vault.addPool(uninitialized);
+  }
+
   function test_addPoolRevertsWhenDuplicate() public {
     vm.startPrank(owner);
     vault.addPool(poolKey);
@@ -286,17 +364,34 @@ contract AegisDFFPoolManagementTest is AegisDFFRebalanceFlowTest {
   function test_addPoolRevertsWhenMaxExceeded() public {
     vm.startPrank(owner);
 
+    // First pool is already initialized from parent
     vault.addPool(poolKey);
-    vault.addPool(_spotPoolWithToken(new MockERC20("ALT2", "ALT2", 18), int24(60)));
-    vault.addPool(_spotPoolWithToken(new MockERC20("ALT3", "ALT3", 18), int24(10)));
-    vault.addPool(_spotPoolWithToken(new MockERC20("ALT4", "ALT4", 18), int24(30)));
-    vault.addPool(_spotPoolWithToken(new MockERC20("ALT5", "ALT5", 18), int24(90)));
+    
+    // Initialize and add remaining pools
+    PoolKey memory pool2 = _spotPoolWithToken(new MockERC20("ALT2", "ALT2", 18), int24(60));
+    manager.initialize(pool2, SQRT_PRICE_1_1);
+    vault.addPool(pool2);
+    
+    PoolKey memory pool3 = _spotPoolWithToken(new MockERC20("ALT3", "ALT3", 18), int24(10));
+    manager.initialize(pool3, SQRT_PRICE_1_1);
+    vault.addPool(pool3);
+    
+    PoolKey memory pool4 = _spotPoolWithToken(new MockERC20("ALT4", "ALT4", 18), int24(30));
+    manager.initialize(pool4, SQRT_PRICE_1_1);
+    vault.addPool(pool4);
+    
+    PoolKey memory pool5 = _spotPoolWithToken(new MockERC20("ALT5", "ALT5", 18), int24(90));
+    manager.initialize(pool5, SQRT_PRICE_1_1);
+    vault.addPool(pool5);
 
     assertEq(vault.poolCount(), 5);
 
+    // Try to add 6th pool - should fail with MaxPoolsExceeded
     MockERC20 alt6 = new MockERC20("ALT6", "ALT6", 18);
+    PoolKey memory pool6 = _spotPoolWithToken(alt6, int24(120));
+    manager.initialize(pool6, SQRT_PRICE_1_1);
     vm.expectRevert(IAegisErrors.MaxPoolsExceeded.selector);
-    vault.addPool(_spotPoolWithToken(alt6, int24(120)));
+    vault.addPool(pool6);
     vm.stopPrank();
   }
 
@@ -304,7 +399,11 @@ contract AegisDFFPoolManagementTest is AegisDFFRebalanceFlowTest {
     vm.startPrank(owner);
     (PoolId pidA,) = vault.addPool(poolKey);
     (PoolId pidB,) = vault.addPool(engineKey);
-    (PoolId pidC,) = vault.addPool(_spotPoolWithToken(new MockERC20("ALT7", "ALT7", 18), int24(60)));
+    
+    // Initialize pool C before adding
+    PoolKey memory poolC = _spotPoolWithToken(new MockERC20("ALT7", "ALT7", 18), int24(60));
+    manager.initialize(poolC, SQRT_PRICE_1_1);
+    (PoolId pidC,) = vault.addPool(poolC);
 
     assertEq(vault.poolIndex(pidA), 0);
     assertEq(vault.poolIndex(pidB), 1);
@@ -359,15 +458,15 @@ contract AegisDFFPoolManagementTest is AegisDFFRebalanceFlowTest {
       AegisTypes.HookVariant variant,
       PoolKey memory returnedKey,
       address engineAddr,
-      AegisTypes.PositionInfo memory basePos,
-      AegisTypes.PositionInfo memory limitPos
+      uint256 baseId,
+      uint256 limitId
     ) = vault.getPoolInfo(pid);
 
-    assertEq(uint256(variant), uint256(AegisTypes.HookVariant.Engine));
+    assertEq(uint256(variant), uint256(AegisTypes.HookVariant.V2));
     assertEq(address(returnedKey.hooks), address(engineKey.hooks));
     assertEq(engineAddr, address(engine));
-    assertEq(basePos.tokenId, 0);
-    assertEq(limitPos.tokenId, 0);
+    assertEq(baseId, 0);
+    assertEq(limitId, 0);
   }
 
   function _spotPoolWithToken(MockERC20 token, int24 spacing) internal view returns (PoolKey memory) {

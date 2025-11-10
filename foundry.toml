@@ -20,7 +20,7 @@ bytecode_hash = "none"  # Must match hardhat.config.ts for cross-tool compatibil
 via_ir = true
 
 # Test settings
-test = "tests" # temp; change to "test/foundry"
+test = "test/foundry"
 
 # Script directory for deployment scripts
 script = "script"

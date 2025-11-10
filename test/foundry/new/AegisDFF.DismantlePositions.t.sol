@@ -155,7 +155,6 @@ contract AegisDFFDismantlePositionsTest is Base_Test {
       block.timestamp + 1,
       manager,
       IPositionManager(address(lpm)),
-      router,
       mockUniversalRouter
     );
     vault.transferOwnership(owner);
@@ -192,9 +191,11 @@ contract AegisDFFDismantlePositionsTest is Base_Test {
     assertGt(sqrtPriceAfterBootstrap, 0, "Engine pool should be initialized with liquidity");
 
     vm.prank(owner);
-    vault.setSpotHook(address(spot), true);
+    vault.setAegisRouter(router);
     vm.prank(owner);
-    vault.setEngineHook(address(engineHook), true);
+    vault.setV1Hook(IHooks(address(spot)), true);
+    vm.prank(owner);
+    vault.setV2Hook(IHooks(address(engineHook)), true);
 
     vm.prank(owner);
     vault.addPool(poolKey);
@@ -205,16 +206,18 @@ contract AegisDFFDismantlePositionsTest is Base_Test {
     deal(agToken, address(vault), 5e24);
 
     vm.prank(owner);
-    vault.approvePermit2Token(agToken, type(uint160).max, type(uint48).max);
+    vault.approveToken(agToken);
     vm.prank(owner);
-    vault.approvePermit2Token(blueToken, type(uint160).max, type(uint48).max);
+    vault.approveToken(blueToken);
 
     deal(blueToken, user1, SWAP_AMOUNT * 4);
     vm.prank(user1);
     IERC20(blueToken).approve(address(swapRouter), type(uint256).max);
 
     vm.prank(owner);
-    vault.setRebalanceTwapGuard(0, 0);
+    vault.setTwapPeriods(0, 0);
+    vm.prank(owner);
+    vault.setRebalanceTwapMaxTicks(0);
   }
 
   /// @notice Test dismantling positions on DFM and Engine pools after seeding, swapping, and rebalancing
@@ -241,31 +244,31 @@ contract AegisDFFDismantlePositionsTest is Base_Test {
     // === Rebalance both pools ===
     console.log("\n--- Step 3: Rebalancing Pools ---");
     vm.prank(owner);
-    (uint128 dfmBaseLiq, uint128 dfmLimitLiq) = vault.rebalanceFullRange(dfmPid);
+    (uint128 dfmBaseLiq, uint128 dfmLimitLiq) = vault.rebalanceFullRange(dfmPid, false);
     console.log("DFM base liquidity:", dfmBaseLiq);
     console.log("DFM limit liquidity:", dfmLimitLiq);
 
     vm.prank(owner);
-    (uint128 engineBaseLiq, uint128 engineLimitLiq) = vault.rebalanceFullRange(enginePid);
+    (uint128 engineBaseLiq, uint128 engineLimitLiq) = vault.rebalanceFullRange(enginePid, false);
     console.log("Engine base liquidity:", engineBaseLiq);
     console.log("Engine limit liquidity:", engineLimitLiq);
 
     // === Verify positions exist before dismantling ===
     console.log("\n--- Step 4: Verifying Positions Exist ---");
-    (AegisTypes.PositionInfo memory dfmBasePos, AegisTypes.PositionInfo memory dfmLimitPos) = 
+    (uint256 dfmBaseId, uint256 dfmLimitId) = 
       vault.getPoolPositions(dfmPid);
-    (AegisTypes.PositionInfo memory engineBasePos, AegisTypes.PositionInfo memory engineLimitPos) = 
+    (uint256 engineBaseId, uint256 engineLimitId) = 
       vault.getPoolPositions(enginePid);
 
-    assertGt(dfmBasePos.tokenId, 0, "DFM base position should exist");
-    assertGt(dfmLimitPos.tokenId, 0, "DFM limit position should exist");
-    console.log("DFM base tokenId:", dfmBasePos.tokenId);
-    console.log("DFM limit tokenId:", dfmLimitPos.tokenId);
+    assertGt(dfmBaseId, 0, "DFM base position should exist");
+    assertGt(dfmLimitId, 0, "DFM limit position should exist");
+    console.log("DFM base tokenId:", dfmBaseId);
+    console.log("DFM limit tokenId:", dfmLimitId);
 
     // Engine pool should have a limit position (tail) but base is engine shares
-    assertEq(engineBasePos.tokenId, 0, "Engine base should be 0 (uses shares)");
-    assertGt(engineLimitPos.tokenId, 0, "Engine limit position should exist");
-    console.log("Engine limit tokenId:", engineLimitPos.tokenId);
+    assertEq(engineBaseId, 0, "Engine base should be 0 (uses shares)");
+    assertGt(engineLimitId, 0, "Engine limit position should exist");
+    console.log("Engine limit tokenId:", engineLimitId);
 
     // === Record state before dismantling ===
     uint256 vaultAgBefore = IERC20(agToken).balanceOf(address(vault));
@@ -280,17 +283,17 @@ contract AegisDFFDismantlePositionsTest is Base_Test {
     vault.dismantlePositions(dfmPid);
 
     // === Verify DFM positions are cleared ===
-    (AegisTypes.PositionInfo memory dfmBasePosAfter, AegisTypes.PositionInfo memory dfmLimitPosAfter) = 
+    (uint256 dfmBaseIdAfter, uint256 dfmLimitIdAfter) = 
       vault.getPoolPositions(dfmPid);
     
-    assertEq(dfmBasePosAfter.tokenId, 0, "DFM base position should be cleared");
-    assertEq(dfmLimitPosAfter.tokenId, 0, "DFM limit position should be cleared");
-    console.log("DFM base tokenId after:", dfmBasePosAfter.tokenId);
-    console.log("DFM limit tokenId after:", dfmLimitPosAfter.tokenId);
+    assertEq(dfmBaseIdAfter, 0, "DFM base position should be cleared");
+    assertEq(dfmLimitIdAfter, 0, "DFM limit position should be cleared");
+    console.log("DFM base tokenId after:", dfmBaseIdAfter);
+    console.log("DFM limit tokenId after:", dfmLimitIdAfter);
 
     // === Verify NFTs were burned (liquidity should be 0) ===
-    uint128 dfmBaseLiqAfter = lpm.getPositionLiquidity(dfmBasePos.tokenId);
-    uint128 dfmLimitLiqAfter = lpm.getPositionLiquidity(dfmLimitPos.tokenId);
+    uint128 dfmBaseLiqAfter = lpm.getPositionLiquidity(dfmBaseId);
+    uint128 dfmLimitLiqAfter = lpm.getPositionLiquidity(dfmLimitId);
     assertEq(dfmBaseLiqAfter, 0, "DFM base NFT should have 0 liquidity after burn");
     assertEq(dfmLimitLiqAfter, 0, "DFM limit NFT should have 0 liquidity after burn");
     console.log("DFM NFTs successfully burned");
@@ -313,15 +316,15 @@ contract AegisDFFDismantlePositionsTest is Base_Test {
     vault.dismantlePositions(enginePid);
 
     // === Verify Engine positions are cleared ===
-    (AegisTypes.PositionInfo memory engineBasePosAfter, AegisTypes.PositionInfo memory engineLimitPosAfter) = 
+    (uint256 engineBaseIdAfter, uint256 engineLimitIdAfter) = 
       vault.getPoolPositions(enginePid);
     
-    assertEq(engineBasePosAfter.tokenId, 0, "Engine base should remain 0");
-    assertEq(engineLimitPosAfter.tokenId, 0, "Engine limit position should be cleared");
-    console.log("Engine limit tokenId after:", engineLimitPosAfter.tokenId);
+    assertEq(engineBaseIdAfter, 0, "Engine base should remain 0");
+    assertEq(engineLimitIdAfter, 0, "Engine limit position should be cleared");
+    console.log("Engine limit tokenId after:", engineLimitIdAfter);
 
     // === Verify Engine NFT was burned (liquidity should be 0) ===
-    uint128 engineLimitLiqAfter = lpm.getPositionLiquidity(engineLimitPos.tokenId);
+    uint128 engineLimitLiqAfter = lpm.getPositionLiquidity(engineLimitId);
     assertEq(engineLimitLiqAfter, 0, "Engine limit NFT should have 0 liquidity after burn");
     console.log("Engine limit NFT successfully burned");
 
@@ -351,11 +354,11 @@ contract AegisDFFDismantlePositionsTest is Base_Test {
     vault.dismantlePositions(dfmPid);
     
     // Should succeed without reverting
-    (AegisTypes.PositionInfo memory basePos, AegisTypes.PositionInfo memory limitPos) = 
+    (uint256 baseId, uint256 limitId) = 
       vault.getPoolPositions(dfmPid);
     
-    assertEq(basePos.tokenId, 0, "Base position should be 0");
-    assertEq(limitPos.tokenId, 0, "Limit position should be 0");
+    assertEq(baseId, 0, "Base position should be 0");
+    assertEq(limitId, 0, "Limit position should be 0");
     
     console.log("[SUCCESS] Dismantling empty positions succeeds gracefully");
   }
@@ -386,14 +389,13 @@ contract AegisDFFDismantlePositionsTest is Base_Test {
     vm.warp(block.timestamp + 5);
     
     vm.prank(owner);
-    vault.rebalanceFullRange(dfmPid);
+    vault.rebalanceFullRange(dfmPid, false);
 
     // Manually clear the limit position to simulate scenario
-    (AegisTypes.PositionInfo memory basePos,) = 
+    (uint256 baseId,) = 
       vault.getPoolPositions(dfmPid);
     
-    uint256 baseBefore = basePos.tokenId;
-    assertGt(baseBefore, 0, "Should have base position");
+    assertGt(baseId, 0, "Should have base position");
 
     // Dismantle
     uint256 vaultAgBefore = IERC20(agToken).balanceOf(address(vault));
@@ -401,8 +403,8 @@ contract AegisDFFDismantlePositionsTest is Base_Test {
     vault.dismantlePositions(dfmPid);
 
     // Verify
-    (AegisTypes.PositionInfo memory basePosAfter,) = vault.getPoolPositions(dfmPid);
-    assertEq(basePosAfter.tokenId, 0, "Base position should be cleared");
+    (uint256 baseIdAfter,) = vault.getPoolPositions(dfmPid);
+    assertEq(baseIdAfter, 0, "Base position should be cleared");
     
     uint256 vaultAgAfter = IERC20(agToken).balanceOf(address(vault));
     assertGt(vaultAgAfter, vaultAgBefore, "Should recover tokens");
