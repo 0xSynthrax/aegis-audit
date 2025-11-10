@@ -27,8 +27,8 @@ library AegisDFFAssetLib {
   struct AssetCalcContext {
     Currency agToken;
     Currency[] countedTokens;
-    uint256[] numerators;
-    uint256[] denominators;
+    uint160[] sqrtPriceX96s;
+    bool[] agIsToken0s;
     uint8 counted;
     uint256 agTotal;
   }
@@ -56,8 +56,8 @@ library AegisDFFAssetLib {
     AssetCalcContext memory ctx = AssetCalcContext({
       agToken: agToken,
       countedTokens: new Currency[](n),
-      numerators: new uint256[](n),
-      denominators: new uint256[](n),
+      sqrtPriceX96s: new uint160[](n),
+      agIsToken0s: new bool[](n),
       counted: 0,
       agTotal: 0
     });
@@ -68,7 +68,7 @@ library AegisDFFAssetLib {
       _processPoolAssets(poolRegistry, poolManager, positionManager, i, ctx, v2Ctx);
     }
 
-    ctx.agTotal += _calculateIdleTokenValues(ctx.countedTokens, ctx.numerators, ctx.denominators, ctx.counted);
+    ctx.agTotal += _calculateIdleTokenValues(ctx.countedTokens, ctx.sqrtPriceX96s, ctx.agIsToken0s, ctx.counted);
     return agTotal + ctx.agTotal;
   }
 
@@ -87,7 +87,6 @@ library AegisDFFAssetLib {
     (uint160 sqrtPriceX96,,,) = StateLibrary.getSlot0(manager, pid);
     if (sqrtPriceX96 == 0) return;
 
-    uint256 priceX192 = uint256(sqrtPriceX96) * uint256(sqrtPriceX96);
     bool agIsToken0 = slot.key.currency0 == ctx.agToken;
 
     ctx.agTotal += _positionAgValue(slot.baseId, sqrtPriceX96, agIsToken0, positionManager);
@@ -97,42 +96,40 @@ library AegisDFFAssetLib {
       ctx.agTotal += _v2AssetValue(slot, pid, v2Ctx, sqrtPriceX96, agIsToken0);
     }
 
-    _recordTokenPricing(slot, ctx, agIsToken0, priceX192);
+    _recordTokenPricing(slot, ctx, agIsToken0, sqrtPriceX96);
   }
 
   function _recordTokenPricing(
     AegisTypes.PoolData storage slot,
     AssetCalcContext memory ctx,
     bool agIsToken0,
-    uint256 priceX192
+    uint160 sqrtPriceX96
   ) private view {
     Currency nonAgToken = agIsToken0 ? slot.key.currency1 : slot.key.currency0;
-    if (priceX192 == 0 || _tokenSeen(ctx.countedTokens, ctx.counted, nonAgToken)) {
+    if (sqrtPriceX96 == 0 || _tokenSeen(ctx.countedTokens, ctx.counted, nonAgToken)) {
       return;
     }
 
     ctx.countedTokens[ctx.counted] = nonAgToken;
-    if (agIsToken0) {
-      ctx.numerators[ctx.counted] = uint256(1) << 192;
-      ctx.denominators[ctx.counted] = priceX192;
-    } else {
-      ctx.numerators[ctx.counted] = priceX192;
-      ctx.denominators[ctx.counted] = uint256(1) << 192;
-    }
+    ctx.sqrtPriceX96s[ctx.counted] = sqrtPriceX96;
+    ctx.agIsToken0s[ctx.counted] = agIsToken0;
     ctx.counted++;
   }
 
   function _calculateIdleTokenValues(
     Currency[] memory countedTokens,
-    uint256[] memory numerators,
-    uint256[] memory denominators,
+    uint160[] memory sqrtPriceX96s,
+    bool[] memory agIsToken0s,
     uint8 counted
   ) private view returns (uint256 agTotal) {
     for (uint8 j = 0; j < counted; ++j) {
-      // FIXME: if you want to value all of the idle token balances maybe also use the OracleLibrary.getQuoteAtSqrtPrice function instead of this numerators and denominators stuff?
       uint256 balance = countedTokens[j].balanceOfSelf();
       if (balance == 0) continue;
-      agTotal += FullMath.mulDiv(balance, numerators[j], denominators[j]);
+      
+      // Convert non-AG token balance to AG value using the same method as liquidity positions
+      // Note: casting to uint128 is safe for realistic token amounts (would need >3e38 to overflow)
+      bool zeroForOne = !agIsToken0s[j]; // If AG is token0, we convert token1->token0 (zeroForOne=false)
+      agTotal += OracleLibrary.getQuoteAtSqrtPrice(sqrtPriceX96s[j], uint128(balance), zeroForOne);
     }
   }
 
