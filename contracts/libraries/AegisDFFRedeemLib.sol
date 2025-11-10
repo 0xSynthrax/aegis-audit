@@ -170,9 +170,8 @@ library AegisDFFRedeemLib {
   {
     uint8 poolCount = poolRegistry.count();
 
-    // FIXME: Why is the maxTokens poolCount * 2 + 1?
-    // should it not be poolCount + 1 since every pool contains AG paired with some bluechip?
-    uint256 maxTokens = uint256(poolCount) * 2 + 1;
+    // Maximum unique tokens: AG (shared across all pools) + one unique token per pool
+    uint256 maxTokens = uint256(poolCount) + 1;
 
     totals.tokens = new Currency[](maxTokens);
     totals.totals = new uint256[](maxTokens);
