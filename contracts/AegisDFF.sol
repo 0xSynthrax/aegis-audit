@@ -487,9 +487,6 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
 
   /// @inheritdoc IAegisDFF
   function collectFees(PoolId pid) external override onlyOwner returns (uint256 amountToken0, uint256 amountToken1) {
-    // FIXME: this may not be an issue, but it should be considered and at least documented.
-    // When we collect fees from multiple pools all AG tokens end up in the same bucket, so they will likely be rebalanced into only one of the pools.
-    // So AG tokens are being essentially transferred between pools.
     AegisTypes.PoolData storage slot = _poolRegistry.getData(pid);
     if (!slot.used) revert UnknownPool();
 

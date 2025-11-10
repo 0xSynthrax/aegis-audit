@@ -266,6 +266,10 @@ interface IAegisDFF {
   ) external returns (uint128 baseLiquidity, uint128 limitLiquidity);
 
   /// @notice Collects accrued fees for the stored base and limit positions in a pool (owner only).
+  /// @dev When collecting fees from multiple pools, AG tokens from all pools are pooled together in the vault.
+  ///      During subsequent rebalancing, these pooled AG tokens may be allocated to any pool as needed,
+  ///      effectively transferring AG liquidity between pools. This allows for efficient capital reallocation
+  ///      but means that AG fees collected from one pool may be deployed into a different pool.
   /// @param pid Pool identifier from which to collect fees.
   /// @return amountToken0 Fees collected in token0.
   /// @return amountToken1 Fees collected in token1.
