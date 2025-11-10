@@ -211,12 +211,11 @@ library AegisDFFPositionLib {
   }
 
   function _pullPosition(IPositionManager positionManager, AegisTypes.PoolData storage slot, uint256 tokenId) private {
-    // FIXME: I think we should also collect fees before burning
     // Get position liquidity
     uint128 liquidity = positionManager.getPositionLiquidity(tokenId);
     if (liquidity == 0) return;
 
-    // Decrease position and burn NFT
+    // Decrease position and burn NFT (automatically collects principal + fees)
     _decreasePosition(positionManager, slot.key, tokenId, liquidity, 0, 0, true);
   }
 
@@ -442,9 +441,10 @@ library AegisDFFPositionLib {
       }
     }
 
-    // FIXME: it's possible that at this point you'll have unspent dust in one of both of the tokens. Simple > check may lead to undesired results.
     // Create tail position with any remaining tokens
-    if (agBudget > 0 || otherBudget > 0) {
+    // Only create if the greater of the two budgets exceeds the minimum threshold
+    uint256 maxBudget = agBudget > otherBudget ? agBudget : otherBudget;
+    if (maxBudget > 1000) {
       if (limitLower == 0 && limitUpper == 0) {
         limitLiquidity = _createAutoTailPosition(ctx, slot, agBudget, otherBudget);
       } else {
@@ -514,14 +514,16 @@ library AegisDFFPositionLib {
       }
     }
 
-    // FIXME: it's possible that at this point you'll have unspent dust in one of both of the tokens. Simple > check may lead to undesired results.
     // Mint limit position with remaining budget
-    if (agBudget > 0 || otherBudget > 0) {
+    // Only create if the greater of the two budgets exceeds the minimum threshold
+    uint256 maxBudget = agBudget > otherBudget ? agBudget : otherBudget;
+    if (maxBudget > 1000) {
       int24 limitLower;
       int24 limitUpper;
       uint128 limitLiq;
 
-      if (agBudget > 0) {
+      // Use the larger budget to avoid creating positions with dust
+      if (agBudget >= otherBudget) {
         if (ctx.agIsToken0) {
           limitLower = alignTickToSpacing(ctx.currentTick, tickSpacing, false) + tickSpacing;
           limitUpper = fullRangeUpper;
@@ -719,7 +721,8 @@ library AegisDFFPositionLib {
     int24 limitUpper;
     uint128 limitLiq;
 
-    if (agBudget > 0) {
+    // Use the larger budget to avoid creating positions with dust
+    if (agBudget >= otherBudget) {
       if (ctx.agIsToken0) {
         limitLower = alignTickToSpacing(ctx.currentTick, tickSpacing, false) + tickSpacing;
         limitUpper = fullRangeUpper;
