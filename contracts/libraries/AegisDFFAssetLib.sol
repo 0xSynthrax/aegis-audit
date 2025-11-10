@@ -93,7 +93,7 @@ library AegisDFFAssetLib {
     ctx.agTotal += _positionAgValue(slot.limitId, sqrtPriceX96, agIsToken0, positionManager);
 
     if (slot.variant == AegisTypes.HookVariant.V2) {
-      ctx.agTotal += _v2AssetValue(slot, pid, v2Ctx, sqrtPriceX96, agIsToken0);
+      ctx.agTotal += _v2AssetValue(pid, v2Ctx, sqrtPriceX96, agIsToken0);
     }
 
     _recordTokenPricing(slot, ctx, agIsToken0, sqrtPriceX96);
@@ -184,7 +184,7 @@ library AegisDFFAssetLib {
   // V2 helpers (migrated from AegisDFFEngineLib)
   // -------------------------------------------------------------------------
 
-  function v2ShareInfo(AegisTypes.PoolData storage slot, PoolId pid, IAegisEngine engine)
+  function v2ShareInfo(PoolId pid, IAegisEngine engine)
     internal
     view
     returns (uint256 shareBalance, uint256 totalShares)
@@ -196,21 +196,19 @@ library AegisDFFAssetLib {
   }
 
   function _v2AssetValue(
-    AegisTypes.PoolData storage slot,
     PoolId pid,
     V2Context memory ctx,
     uint160 sqrtPriceX96,
     bool agIsToken0
   ) private view returns (uint256) {
-    (uint256 shareBalance, uint256 totalShares) = v2ShareInfo(slot, pid, ctx.engine);
+    (uint256 shareBalance, uint256 totalShares) = v2ShareInfo(pid, ctx.engine);
     if (shareBalance == 0 || totalShares == 0) return 0;
 
-    uint256 value = _v2LiquidityValue(slot, pid, ctx, sqrtPriceX96, agIsToken0, shareBalance, totalShares);
+    uint256 value = _v2LiquidityValue(pid, ctx, sqrtPriceX96, agIsToken0, shareBalance, totalShares);
     return value;
   }
 
   function _v2LiquidityValue(
-    AegisTypes.PoolData storage slot,
     PoolId pid,
     V2Context memory ctx,
     uint160 sqrtPriceX96,
