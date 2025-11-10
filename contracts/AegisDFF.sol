@@ -88,6 +88,7 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
   error NftLiquidityZero();
   error NftAgShortfall();
   error ZeroLiquidity();
+  error TokenInUse();
 
   constructor(
     IERC20Metadata asset_,
@@ -319,6 +320,25 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
   function removePool(PoolId pid) external override onlyOwner {
     uint8 idx = _removePool(pid);
     emit PoolRemoved(pid, idx);
+  }
+
+  /// @inheritdoc IAegisDFF
+  function emergencyWithdraw(Currency token, uint256 amount, address to)
+    external
+    override
+    onlyOwner
+    nonReentrant
+  {
+    if (to == address(0)) revert NullAddress();
+
+    Currency assetCurrency = Currency.wrap(asset());
+
+    if (token == assetCurrency || _tokenUsedInPools(token)) {
+      revert TokenInUse();
+    }
+
+    token.transfer(to, amount);
+    emit EmergencyWithdrawal(token, amount, to);
   }
 
   /// @inheritdoc IAegisDFF
@@ -828,6 +848,19 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
     ctx.universalRouter = UNIVERSAL_ROUTER;
     ctx.permit2 = PERMIT2;
     ctx.netBps = netBps;
+  }
+
+  function _tokenUsedInPools(Currency currency) private view returns (bool) {
+    uint8 count = _poolRegistry.count();
+    for (uint8 i = 0; i < count; ++i) {
+      PoolId pid = _poolRegistry.getPoolId(i);
+      AegisTypes.PoolData storage slot = _poolRegistry.getData(pid);
+      if (!slot.used) continue;
+      if (slot.key.currency0 == currency || slot.key.currency1 == currency) {
+        return true;
+      }
+    }
+    return false;
   }
 
   function _removePool(PoolId pid) private returns (uint8 idx) {

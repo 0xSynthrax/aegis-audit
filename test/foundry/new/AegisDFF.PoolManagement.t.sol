@@ -4,6 +4,7 @@ pragma solidity ^0.8.25;
 import { AegisDFFRebalanceFlowTest } from "./AegisDFF.RebalanceFlow.t.sol";
 
 import { MockERC20 } from "../../../vendor/solmate/src/test/utils/mocks/MockERC20.sol";
+import { IERC20 } from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 
 import { PoolKey } from "@uniswap/v4-core/src/types/PoolKey.sol";
 import { PoolId, PoolIdLibrary } from "@uniswap/v4-core/src/types/PoolId.sol";
@@ -21,6 +22,8 @@ import { ILimitOrderManager } from "@solo-labs/aegis-engine/contracts/interfaces
 import { IOracleManager } from "@solo-labs/aegis-engine/contracts/interfaces/IOracleManager.sol";
 
 import { AegisTypes } from "../../../contracts/libraries/AegisTypes.sol";
+import { AegisDFF } from "../../../contracts/AegisDFF.sol";
+import { IAegisDFF } from "../../../contracts/interfaces/IAegisDFF.sol";
 import { IAegisErrors } from "../../../contracts/interfaces/IAegisErrors.sol";
 import { MAX_TWAP_PERIOD, MAX_TICK_DEVIATION } from "../../../contracts/libraries/Constants.sol";
 
@@ -433,6 +436,43 @@ contract AegisDFFPoolManagementTest is AegisDFFRebalanceFlowTest {
     vm.expectRevert(IAegisErrors.ActivePositions.selector);
     vm.prank(owner);
     vault.removePool(pid);
+  }
+
+  function test_emergencyWithdraw_allowsUnrelatedToken() public {
+    MockERC20 stray = new MockERC20("STRAY", "STRAY", 18);
+    uint256 amount = 1e18;
+    stray.mint(address(vault), amount);
+
+    vm.expectEmit(true, true, false, true, address(vault));
+    emit IAegisDFF.EmergencyWithdrawal(Currency.wrap(address(stray)), amount, owner);
+
+    vm.prank(owner);
+    vault.emergencyWithdraw(Currency.wrap(address(stray)), amount, owner);
+
+    assertEq(stray.balanceOf(address(vault)), 0, "vault balance not drained");
+    assertEq(stray.balanceOf(owner), amount, "owner did not receive rescued funds");
+  }
+
+  function test_emergencyWithdraw_revertsForVaultAsset() public {
+    uint256 amount = 1e18;
+    deal(agToken, address(vault), amount);
+
+    vm.expectRevert(AegisDFF.TokenInUse.selector);
+    vm.prank(owner);
+    vault.emergencyWithdraw(Currency.wrap(agToken), amount, owner);
+  }
+
+  function test_emergencyWithdraw_revertsWhenTokenRegisteredInPool() public {
+    vm.startPrank(owner);
+    vault.addPool(poolKey);
+    vm.stopPrank();
+
+    uint256 amount = 1e18;
+    deal(blueToken, address(vault), amount);
+
+    vm.expectRevert(AegisDFF.TokenInUse.selector);
+    vm.prank(owner);
+    vault.emergencyWithdraw(Currency.wrap(blueToken), amount, owner);
   }
 
   function test_listActivePoolsReturnsIdsAndKeys() public {

@@ -78,6 +78,9 @@ interface IAegisDFF {
   /// @notice Emitted when idle AG is redeemed proportionally for a user.
   event RedeemIdleShare(address indexed owner, address indexed receiver, uint256 sharesBurned, uint256 agAmount);
 
+  /// @notice Emitted when unrelated tokens are withdrawn from the vault.
+  event EmergencyWithdrawal(Currency indexed token, uint256 amount, address indexed to);
+
   /// @notice Emitted when fees are collected from positions.
   event FeesCollected(PoolId indexed poolId, uint256 amountToken0, uint256 amountToken1);
 
@@ -226,6 +229,12 @@ interface IAegisDFF {
   /// @notice Removes a pool from vault management (owner only).
   /// @param pid Pool identifier to remove.
   function removePool(PoolId pid) external;
+
+  /// @notice Rescues non-operational ERC20 tokens that are not referenced by any registered pool (owner only).
+  /// @param token ERC20 token to withdraw.
+  /// @param amount Amount of the token to transfer.
+  /// @param to Recipient address for the withdrawn tokens.
+  function emergencyWithdraw(Currency token, uint256 amount, address to) external;
 
   /// @notice Seeds a pool by minting a limit position from idle AG (owner only).
   /// @param pid Pool identifier to seed.
