@@ -166,6 +166,24 @@ interface IAegisDFF {
   /// @notice Returns arrays containing all active pool IDs and their corresponding `PoolKey`s.
   function listActivePools() external view returns (PoolId[] memory ids, PoolKey[] memory keys);
 
+  /// @notice Returns the primary TWAP period used for rebalancing operations.
+  function rebalanceTwapPeriod() external view returns (uint32);
+
+  /// @notice Returns the auxiliary TWAP period used for rebalancing operations.
+  function rebalanceAuxTwapPeriod() external view returns (uint32);
+
+  /// @notice Returns the maximum tick deviation allowed for rebalancing operations.
+  function rebalanceTwapMaxTicks() external view returns (uint24);
+
+  /// @notice Returns the primary TWAP period used for redemption operations.
+  function redeemTwapPeriod() external view returns (uint32);
+
+  /// @notice Returns the auxiliary TWAP period used for redemption operations.
+  function redeemAuxTwapPeriod() external view returns (uint32);
+
+  /// @notice Returns the maximum tick deviation allowed for redemption operations.
+  function redeemTwapMaxTicks() external view returns (uint24);
+
   // -------------------------------------------------------------------------
   // Administration
   // -------------------------------------------------------------------------

@@ -73,7 +73,6 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
   // Hook configuration
   mapping(IHooks => AegisTypes.HookVariant) private _hookVariants;
 
-  // FIXME: I don't see a way to view these 5 private variables externally. Add getters?
   // TWAP guard configuration for rebalancing
   uint32 private _rebalanceTwapPeriod;
   uint32 private _rebalanceAuxTwapPeriod;
@@ -197,6 +196,36 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
   /// @inheritdoc IAegisDFF
   function activePoolCount() external view override returns (uint8) {
     return _poolRegistry.count();
+  }
+
+  /// @inheritdoc IAegisDFF
+  function rebalanceTwapPeriod() external view override returns (uint32) {
+    return _rebalanceTwapPeriod;
+  }
+
+  /// @inheritdoc IAegisDFF
+  function rebalanceAuxTwapPeriod() external view override returns (uint32) {
+    return _rebalanceAuxTwapPeriod;
+  }
+
+  /// @inheritdoc IAegisDFF
+  function rebalanceTwapMaxTicks() external view override returns (uint24) {
+    return _rebalanceTwapMaxTicks;
+  }
+
+  /// @inheritdoc IAegisDFF
+  function redeemTwapPeriod() external view override returns (uint32) {
+    return _redeemTwapPeriod;
+  }
+
+  /// @inheritdoc IAegisDFF
+  function redeemAuxTwapPeriod() external view override returns (uint32) {
+    return _redeemAuxTwapPeriod;
+  }
+
+  /// @inheritdoc IAegisDFF
+  function redeemTwapMaxTicks() external view override returns (uint24) {
+    return _redeemTwapMaxTicks;
   }
 
   // ---------- Admin ----------
