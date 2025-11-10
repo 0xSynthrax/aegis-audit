@@ -371,10 +371,9 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
       tickUpper = fullRangeUpper;
     } else {
       // AG is token1, position should be below current price
-      // End at 1 spacing below aligned tick
-      // FIXME: if tick is on the grid we should be able to set it as tickUpper. No need to go extra tickSpacing down
+      // End at aligned current tick
       tickLower = fullRangeLower;
-      tickUpper = AegisDFFPositionLib.alignTickToSpacing(tick, tickSpacing, false) - tickSpacing;
+      tickUpper = AegisDFFPositionLib.alignTickToSpacing(tick, tickSpacing, false);
     }
 
     // Calculate liquidity for one-sided position
