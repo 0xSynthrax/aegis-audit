@@ -80,6 +80,9 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
   uint24 private _rebalanceTwapMaxTicks;
   uint24 private _redeemTwapMaxTicks;
 
+  // Recently deleted tokens tracked for proportional redemptions
+  Currency[] private _recentlyDeletedTokens;
+
   // ========== ERRORS ==========
 
   error HighVolatility(int24 twapTick, int24 spotTick, uint256 threshold);
@@ -88,6 +91,7 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
   error NftAgShortfall();
   error ZeroLiquidity();
   error TokenInUse();
+  error TokenNotRecentlyDeleted();
 
   constructor(
     IERC20Metadata asset_,
@@ -310,6 +314,13 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
     (uint160 sqrtPriceX96,,,) = StateLibrary.getSlot0(POOL_MANAGER, pid);
     if (sqrtPriceX96 == 0) revert PoolNotInitialized();
 
+    if (!(currency0 == assetCurrency)) {
+      _clearRecentlyDeletedToken(currency0, true);
+    }
+    if (!(currency1 == assetCurrency)) {
+      _clearRecentlyDeletedToken(currency1, true);
+    }
+
     (pid, idx) = _poolRegistry.add(key, variant);
 
     emit PoolAdded(pid, idx, key);
@@ -317,8 +328,32 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
 
   /// @inheritdoc IAegisDFF
   function removePool(PoolId pid) external override onlyOwner {
+    AegisTypes.PoolData storage slot = _poolRegistry.getData(pid);
+    if (!slot.used) revert UnknownPool();
+
+    PoolKey memory key = slot.key;
+
     uint8 idx = _removePool(pid);
+
+    Currency assetCurrency = Currency.wrap(asset());
+    Currency token0 = key.currency0;
+    Currency token1 = key.currency1;
+
+    if (!(token0 == assetCurrency) && !_tokenUsedInPools(token0)) {
+      _addRecentlyDeletedToken(token0);
+    }
+    if (!(token1 == assetCurrency) && !_tokenUsedInPools(token1)) {
+      _addRecentlyDeletedToken(token1);
+    }
+
     emit PoolRemoved(pid, idx);
+  }
+
+  /// @inheritdoc IAegisDFF
+  function removeRecentlyDeletedToken(Currency token) external override onlyOwner {
+    if (!_clearRecentlyDeletedToken(token, true)) {
+      revert TokenNotRecentlyDeleted();
+    }
   }
 
   /// @inheritdoc IAegisDFF
@@ -332,7 +367,7 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
 
     Currency assetCurrency = Currency.wrap(asset());
 
-    if (token == assetCurrency || _tokenUsedInPools(token)) {
+    if (token == assetCurrency || _tokenUsedInPools(token) || _isRecentlyDeletedToken(token)) {
       revert TokenInUse();
     }
 
@@ -343,6 +378,20 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
   /// @inheritdoc IAegisDFF
   function listActivePools() external view override returns (PoolId[] memory ids, PoolKey[] memory keys) {
     return _poolRegistry.listAll();
+  }
+
+  /// @inheritdoc IAegisDFF
+  function recentlyDeletedTokens() external view override returns (Currency[] memory tokens) {
+    uint256 length = _recentlyDeletedTokens.length;
+    tokens = new Currency[](length);
+    for (uint256 i = 0; i < length; ++i) {
+      tokens[i] = _recentlyDeletedTokens[i];
+    }
+  }
+
+  /// @inheritdoc IAegisDFF
+  function isRecentlyDeleted(Currency token) public view override returns (bool) {
+    return _isRecentlyDeletedToken(token);
   }
 
   /// @inheritdoc IAegisDFF
@@ -643,6 +692,11 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
       AegisDFFPositionLib.pullPosition(POSITION_MANAGER, slot, slot.limitId);
       slot.limitId = 0;
     }
+
+    // Withdraw all engine shares if V2 pool
+    if (slot.variant == AegisTypes.HookVariant.V2) {
+      AegisDFFPositionLib.withdrawAllEngineShares(AEGIS_ROUTER, AEGIS_ENGINE, slot.key, pid);
+    }
   }
 
   // ---------- Redemption ----------
@@ -677,6 +731,9 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
     }
 
     _burn(ctx.owner, ctx.shares);
+    
+    // Transfer recently deleted tokens proportionally with fee
+    _transferRecentlyDeletedTokens(receiver, shares, supply, netBps);
   }
 
   /// @inheritdoc IAegisDFF
@@ -745,6 +802,9 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
     if (outputAmount > 0) {
       currency.transfer(ctx.receiver, outputAmount);
     }
+    
+    // Transfer recently deleted tokens proportionally with 5% fee
+    _transferRecentlyDeletedTokens(receiver, shares, supply, netBps);
   }
 
   /// @inheritdoc IAegisDFF
@@ -815,6 +875,10 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
     }
 
     agToken.transfer(receiver, assets);
+    
+    // Transfer recently deleted tokens proportionally (no fee for redeem to AG)
+    _transferRecentlyDeletedTokens(receiver, shares, supply, netBps);
+    
     return assets;
   }
 
@@ -862,6 +926,57 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
     return false;
   }
 
+  function _addRecentlyDeletedToken(Currency token) private {
+    if (token.isAddressZero() || _isRecentlyDeletedToken(token)) {
+      return;
+    }
+
+    _recentlyDeletedTokens.push(token);
+    emit RecentlyDeletedTokenAdded(token);
+  }
+
+  function _clearRecentlyDeletedToken(Currency token, bool emitEvent) private returns (bool removed) {
+    // Locate the token in the array; returns false if it is not currently marked as recently deleted.
+    (uint256 index, bool found) = _findRecentlyDeletedTokenIndex(token);
+    if (!found) {
+      return false;
+    }
+
+    uint256 lastIndex = _recentlyDeletedTokens.length - 1;
+
+    // If the token is not already the last element, move the last token into its slot
+    // order does not matter for this list.
+    if (index != lastIndex) {
+      Currency lastToken = _recentlyDeletedTokens[lastIndex];
+      _recentlyDeletedTokens[index] = lastToken;
+    }
+
+    // Remove the duplicated tail entry.
+    _recentlyDeletedTokens.pop();
+
+    // Emit the removal event only when requested (e.g., by owner actions).
+    if (emitEvent) {
+      emit RecentlyDeletedTokenRemoved(token);
+    }
+
+    return true;
+  }
+
+  function _isRecentlyDeletedToken(Currency token) private view returns (bool) {
+    (, bool found) = _findRecentlyDeletedTokenIndex(token);
+    return found;
+  }
+
+  function _findRecentlyDeletedTokenIndex(Currency token) private view returns (uint256 index, bool found) {
+    uint256 length = _recentlyDeletedTokens.length;
+    for (uint256 i = 0; i < length; ++i) {
+      if (_recentlyDeletedTokens[i] == token) {
+        return (i, true);
+      }
+    }
+    return (0, false);
+  }
+
   function _removePool(PoolId pid) private returns (uint8 idx) {
     // V2 variants need to verify that the vault no longer owns engine shares
     AegisTypes.PoolData storage slot = _poolRegistry.getData(pid);
@@ -872,5 +987,23 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
 
     // Remove via registry library
     idx = _poolRegistry.remove(pid);
+  }
+
+  function _transferRecentlyDeletedTokens(address receiver, uint256 shares, uint256 supply, uint256 netBps) private {
+    uint256 deletedCount = _recentlyDeletedTokens.length;
+    if (deletedCount == 0) return;
+
+    for (uint256 i = 0; i < deletedCount; ++i) {
+      Currency token = _recentlyDeletedTokens[i];
+      uint256 balance = token.balanceOfSelf();
+      if (balance == 0) continue;
+
+      uint256 proportionalAmount = Math.mulDiv(balance, shares, supply);
+      uint256 amountAfterFee = Math.mulDiv(proportionalAmount, netBps, MAX_BPS);
+      
+      if (amountAfterFee > 0) {
+        token.transfer(receiver, amountAfterFee);
+      }
+    }
   }
 }

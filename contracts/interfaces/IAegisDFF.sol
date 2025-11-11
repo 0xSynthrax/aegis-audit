@@ -81,6 +81,12 @@ interface IAegisDFF {
   /// @notice Emitted when unrelated tokens are withdrawn from the vault.
   event EmergencyWithdrawal(Currency indexed token, uint256 amount, address indexed to);
 
+  /// @notice Emitted when a token becomes claimable due to a pool removal.
+  event RecentlyDeletedTokenAdded(Currency indexed token);
+
+  /// @notice Emitted when a previously stranded token is cleared from the claimable list.
+  event RecentlyDeletedTokenRemoved(Currency indexed token);
+
   /// @notice Emitted when fees are collected from positions.
   event FeesCollected(PoolId indexed poolId, uint256 amountToken0, uint256 amountToken1);
 
@@ -169,6 +175,12 @@ interface IAegisDFF {
   /// @notice Returns arrays containing all active pool IDs and their corresponding `PoolKey`s.
   function listActivePools() external view returns (PoolId[] memory ids, PoolKey[] memory keys);
 
+  /// @notice Returns the list of stranded tokens from recently removed pools.
+  function recentlyDeletedTokens() external view returns (Currency[] memory tokens);
+
+  /// @notice Checks whether a token is currently marked as stranded from a recently removed pool.
+  function isRecentlyDeleted(Currency token) external view returns (bool);
+
   /// @notice Returns the primary TWAP period used for both rebalancing and redemption operations.
   function twapPeriod() external view returns (uint32);
 
@@ -229,6 +241,10 @@ interface IAegisDFF {
   /// @notice Removes a pool from vault management (owner only).
   /// @param pid Pool identifier to remove.
   function removePool(PoolId pid) external;
+
+  /// @notice Clears a stranded token from the recently deleted list (owner only).
+  /// @param token Token to clear so it can be withdrawn or re-used.
+  function removeRecentlyDeletedToken(Currency token) external;
 
   /// @notice Rescues non-operational ERC20 tokens that are not referenced by any registered pool (owner only).
   /// @param token ERC20 token to withdraw.

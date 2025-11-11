@@ -2,6 +2,7 @@
 pragma solidity ^0.8.25;
 
 import { IERC721 } from "@openzeppelin/contracts/token/ERC721/IERC721.sol";
+import { SafeCast } from "@openzeppelin/contracts/utils/math/SafeCast.sol";
 import { Currency, CurrencyLibrary } from "@uniswap/v4-core/src/types/Currency.sol";
 import { PoolKey } from "@uniswap/v4-core/src/types/PoolKey.sol";
 import { PoolId, PoolIdLibrary } from "@uniswap/v4-core/src/types/PoolId.sol";
@@ -13,11 +14,14 @@ import { LiquidityAmounts } from "aegis-dfm/libraries/LiquidityAmounts.sol";
 import { TickMath } from "@uniswap/v4-core/src/libraries/TickMath.sol";
 import { SqrtPriceMath } from "@uniswap/v4-core/src/libraries/SqrtPriceMath.sol";
 import { StateLibrary } from "@uniswap/v4-core/src/libraries/StateLibrary.sol";
+import { FullMath } from "@uniswap/v4-core/src/libraries/FullMath.sol";
 
 import { AegisTypes } from "./AegisTypes.sol";
 import { IAegisErrors } from "../interfaces/IAegisErrors.sol";
 import { IAegisRouterV1 } from "@solo-labs/aegis-engine/contracts/interfaces/IAegisRouterV1.sol";
+import { IAegisEngine } from "@solo-labs/aegis-engine/contracts/interfaces/IAegisEngine.sol";
 import { AegisRouterActions } from "@solo-labs/aegis-engine/contracts/libraries/router/AegisRouterActions.sol";
+import { AegisStateLibrary } from "@solo-labs/aegis-engine/contracts/libraries/ae/state/AegisStateLibrary.sol";
 
 /// @notice Library for managing positions via PositionManager NFTs
 /// @dev Replaces direct PoolManager unlock callbacks with PositionManager actions
@@ -810,6 +814,51 @@ library AegisDFFPositionLib {
 
     agSpent = agIsToken0 ? spent0 : spent1;
     otherSpent = agIsToken0 ? spent1 : spent0;
+  }
+
+  /// @notice Withdraws all engine shares for a V2 pool
+  /// @param aegisRouter The Aegis router for executing engine operations
+  /// @param engine The Aegis engine instance
+  /// @param poolKey The pool key
+  /// @param pid The pool ID
+  function withdrawAllEngineShares(
+    IAegisRouterV1 aegisRouter,
+    IAegisEngine engine,
+    PoolKey memory poolKey,
+    PoolId pid
+  ) internal {
+    // Get vault's share balance
+    uint256 shareId = uint256(PoolId.unwrap(pid));
+    uint256 vaultShares = engine.balanceOf(address(this), shareId);
+    if (vaultShares == 0) return;
+
+    // Convert shares to liquidity
+    uint256 totalShares = AegisStateLibrary.getTotalSupply(engine, shareId);
+    if (totalShares == 0) revert IAegisErrors.EngineLiquidityUnavailable();
+
+    uint256 equityLWad = AegisStateLibrary.getMarketEquity(engine, pid);
+    if (equityLWad == 0) revert IAegisErrors.EngineLiquidityUnavailable();
+
+    uint256 liquidityToRedeem = FullMath.mulDiv(vaultShares, equityLWad, totalShares * 1e18);
+    if (liquidityToRedeem == 0) revert IAegisErrors.EngineLiquidityUnavailable();
+
+    uint128 liquidityAmount = SafeCast.toUint128(liquidityToRedeem);
+    int128 deltaLiquidity = -SafeCast.toInt128(int256(uint256(liquidityAmount)));
+
+    // Build router execution batch
+    bytes memory actions = new bytes(3);
+    actions[0] = bytes1(uint8(AegisRouterActions.AE_MODIFY_LIQUIDITY));
+    actions[1] = bytes1(uint8(AegisRouterActions.CLOSE_AE));
+    actions[2] = bytes1(uint8(AegisRouterActions.CLOSE_AE));
+
+    bytes[] memory params = new bytes[](3);
+    params[0] = abi.encode(pid, deltaLiquidity, address(this), uint256(0), uint128(0), uint128(0));
+    params[1] = abi.encode(poolKey.currency0);
+    params[2] = abi.encode(poolKey.currency1);
+
+    IAegisRouterV1.ExecutionBatch[] memory batches = new IAegisRouterV1.ExecutionBatch[](1);
+    batches[0] = IAegisRouterV1.ExecutionBatch({ requiresV4Unlock: true, actions: actions, params: params });
+    aegisRouter.execute(batches, block.timestamp + 1);
   }
 }
 
