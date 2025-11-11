@@ -2,11 +2,12 @@
 
 pragma solidity ^0.8.20;
 
-import "@openzeppelin/contracts/token/ERC20/extensions/ERC20Burnable.sol";
-import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
-import "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
-import "@openzeppelin/contracts/access/Ownable.sol";
-import "@openzeppelin/contracts/utils/math/Math.sol";
+import { ERC20 } from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
+import { ERC20Burnable } from "@openzeppelin/contracts/token/ERC20/extensions/ERC20Burnable.sol";
+import { IERC20 } from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import { SafeERC20 } from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
+import { Ownable } from "@openzeppelin/contracts/access/Ownable.sol";
+import { Math } from "@openzeppelin/contracts/utils/math/Math.sol";
 
 contract AegisShares is ERC20Burnable, Ownable {
   using SafeERC20 for IERC20;
@@ -17,7 +18,7 @@ contract AegisShares is ERC20Burnable, Ownable {
   error InsufficientBalance();
   error EmergencyWithdrawLocked();
 
-  IERC20 public immutable aegisDFF;
+  IERC20 public immutable AEGIS_DFF;
 
   string private constant NAME_ = "Aegis Shares ";
   string private constant SYMBOL_ = "AGS";
@@ -30,8 +31,8 @@ contract AegisShares is ERC20Burnable, Ownable {
   uint256 public immutable COMMENCEMENT;
   uint256 public immutable DURATION_SECONDS;
 
-  event Deployed(address deployer, IERC20 aegisDFF, uint256 commencementTime, uint256 durationDays);
-  event ClaimAegisDFF(address user, address to, uint256 shares, uint256 aegisDFFAmount);
+  event Deployed(address deployer, IERC20 aegisDff, uint256 commencementTime, uint256 durationDays);
+  event ClaimAegisDFF(address user, address to, uint256 shares, uint256 aegisDffAmount);
   event EmergencyWithdrawal(IERC20 token, uint256 amount, address to);
 
   /// @notice following the airdrop, the deployer is required to burn any surplus Aegis Shares
@@ -42,7 +43,7 @@ contract AegisShares is ERC20Burnable, Ownable {
     Ownable(msg.sender)
   {
     if (commencement_ < block.timestamp) revert CommencementAlreadyPassed();
-    aegisDFF = aegisDFF_;
+    AEGIS_DFF = aegisDFF_;
     COMMENCEMENT = commencement_;
     DURATION_SECONDS = durationDays_ * 1 days;
     _mint(msg.sender, INITIAL_SUPPLY_);
@@ -51,21 +52,21 @@ contract AegisShares is ERC20Burnable, Ownable {
 
   // Redeem AegisDFF from this contract by burning AegisShares
 
-  function claimAegisDFF(uint256 amountShares, address to) external returns (uint256 amountAegisDFF) {
+  function claimAegisDff(uint256 amountShares, address to) external returns (uint256 amountAegisDff) {
     if (COMMENCEMENT >= block.timestamp) revert CommencementNotReached();
     if (to == address(0)) revert NullAddress();
     if (amountShares > balanceOf(msg.sender)) revert InsufficientBalance();
-    amountAegisDFF = aegisDFFForShares(amountShares);
+    amountAegisDff = aegisDffForShares(amountShares);
     _burn(msg.sender, amountShares);
-    aegisDFF.transfer(to, amountAegisDFF);
-    emit ClaimAegisDFF(msg.sender, to, amountShares, amountAegisDFF);
+    AEGIS_DFF.transfer(to, amountAegisDff);
+    emit ClaimAegisDFF(msg.sender, to, amountShares, amountAegisDff);
   }
 
   // Owner may withdraw non AegisDFF tokens from this contract and AegisDFF 6 months after commencement period ends.
 
   function emergencyWithdraw(IERC20 token, uint256 amount, address to) external onlyOwner {
     if (to == address(0)) revert NullAddress();
-    if (address(token) == address(aegisDFF)) {
+    if (address(token) == address(AEGIS_DFF)) {
       uint256 unlockTimestamp = COMMENCEMENT + DURATION_SECONDS + SIX_MONTHS;
       if (block.timestamp < unlockTimestamp) revert EmergencyWithdrawLocked();
     }
@@ -96,22 +97,22 @@ contract AegisShares is ERC20Burnable, Ownable {
   // At completion, based on current AegisDFF balance and unredeemed AegisShares token supply
   // It is permissible to send more AegisDFF to this contract for proportional, time-based distribution
 
-  function aegisDFFPerAegisShares() public view returns (uint256 p18) {
+  function aegisDffPerAegisShares() public view returns (uint256 p18) {
     uint256 circulatingAegisShares = totalSupply();
-    p18 = Math.mulDiv(aegisDFFBalance(), PRECISION, circulatingAegisShares);
+    p18 = Math.mulDiv(aegisDffBalance(), PRECISION, circulatingAegisShares);
   }
 
   // Present value, based on AegisShares to redeem, value at completion and redeemable percent
 
-  function aegisDFFForShares(uint256 amountAegisShares) public view returns (uint256 amountAegisDFF) {
-    uint256 dffAmountIfFullyVested = Math.mulDiv(amountAegisShares, aegisDFFPerAegisShares(), PRECISION);
-    amountAegisDFF = Math.mulDiv(dffAmountIfFullyVested, redeemablePercent(), PRECISION);
+  function aegisDffForShares(uint256 amountAegisShares) public view returns (uint256 amountAegisDff) {
+    uint256 dffAmountIfFullyVested = Math.mulDiv(amountAegisShares, aegisDffPerAegisShares(), PRECISION);
+    amountAegisDff = Math.mulDiv(dffAmountIfFullyVested, redeemablePercent(), PRECISION);
   }
 
   // View Functions
 
-  function aegisDFFBalance() public view returns (uint256 aegisDFFOnHand) {
-    aegisDFFOnHand = aegisDFF.balanceOf(address(this));
+  function aegisDffBalance() public view returns (uint256 aegisDffOnHand) {
+    aegisDffOnHand = AEGIS_DFF.balanceOf(address(this));
   }
 
   function userBalances(address user)
@@ -120,7 +121,7 @@ contract AegisShares is ERC20Burnable, Ownable {
     returns (uint256 sharesBalance, uint256 claimable, uint256 uponCompletion)
   {
     sharesBalance = balanceOf(user);
-    uponCompletion = Math.mulDiv(sharesBalance, aegisDFFPerAegisShares(), PRECISION);
+    uponCompletion = Math.mulDiv(sharesBalance, aegisDffPerAegisShares(), PRECISION);
     claimable = Math.mulDiv(uponCompletion, redeemablePercent(), PRECISION);
   }
 }
