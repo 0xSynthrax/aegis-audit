@@ -25,7 +25,6 @@ import { PositionInfo, PositionInfoLibrary } from "@uniswap/v4-periphery/src/lib
 import { console2 } from "forge-std/console2.sol";
 
 import { AegisDFF } from "../../../contracts/AegisDFF.sol";
-import { AegisTypes } from "../../../contracts/libraries/AegisTypes.sol";
 
 import { AegisEngine } from "@solo-labs/aegis-engine/contracts/AegisEngine.sol";
 import { VaultRegistry } from "@solo-labs/aegis-engine/contracts/VaultRegistry.sol";
@@ -169,7 +168,6 @@ contract AegisDFFMigrationTest is Base_Test {
       block.timestamp + 1,
       manager,
       IPositionManager(address(lpm)),
-      router,
       IUniversalRouter(address(universalRouter))
     );
     vault.transferOwnership(owner);
@@ -206,9 +204,11 @@ contract AegisDFFMigrationTest is Base_Test {
     assertGt(sqrtPriceAfterBootstrap, 0, "Engine pool should be initialized with liquidity");
 
     vm.prank(owner);
-    vault.setSpotHook(address(spot), true);
+    vault.setAegisRouter(router);
     vm.prank(owner);
-    vault.setEngineHook(address(engineHook), true);
+    vault.setV1Hook(IHooks(address(spot)), true);
+    vm.prank(owner);
+    vault.setV2Hook(IHooks(address(engineHook)), true);
 
     vm.prank(owner);
     vault.addPool(engineKey);
@@ -220,53 +220,55 @@ contract AegisDFFMigrationTest is Base_Test {
     deal(agToken, address(vault), 5e24);
 
     vm.prank(owner);
-    vault.approvePermit2Token(agToken, type(uint160).max, type(uint48).max);
+    vault.approveToken(agToken);
     vm.prank(owner);
-    vault.approvePermit2Token(blueToken, type(uint160).max, type(uint48).max);
+    vault.approveToken(blueToken);
 
     deal(blueToken, user1, SWAP_AMOUNT * 4);
     vm.prank(user1);
     IERC20(blueToken).approve(address(swapRouter), type(uint256).max);
 
     vm.prank(owner);
-    vault.setRebalanceTwapGuard(0, 0);
+    vault.setTwapPeriods(0, 0);
+    vm.prank(owner);
+    vault.setRebalanceTwapMaxTicks(0);
   }
 
   function test_migrateDFMToEngine() public {
     vm.warp(vault.REBALANCE_START() + 2);
 
     console2.log("\n=== Setup: Seed and Swap DFM Pool ===");
-    
+
     // Seed DFM pool
     vm.prank(owner);
     vault.seedPool(dfmPid, SEED_AMOUNT);
-    
+
     // Swap to create imbalance
     _swapIntoDfmPosition(SWAP_AMOUNT);
-    
+
     vm.warp(block.timestamp + 5);
     vm.roll(block.number + 1);
 
     // Rebalance DFM to create full range + limit positions
     console2.log("\n=== Rebalance DFM Pool ===");
     vm.prank(owner);
-    (uint128 dfmBaseLiq, uint128 dfmLimitLiq) = vault.rebalanceFullRange(dfmPid);
-    
+    (uint128 dfmBaseLiq, uint128 dfmLimitLiq) = vault.rebalanceFullRange(dfmPid, false);
+
     console2.log("DFM base liquidity", dfmBaseLiq);
     console2.log("DFM limit liquidity", dfmLimitLiq);
-    
+
     assertGt(dfmBaseLiq, 0, "DFM should have base liquidity");
     assertGt(dfmLimitLiq, 0, "DFM should have limit liquidity");
 
     // Get DFM positions before migration
-    (AegisTypes.PositionInfo memory dfmBaseBefore, AegisTypes.PositionInfo memory dfmLimitBefore) = vault.getPoolPositions(dfmPid);
-    uint128 dfmBaseLiqBefore = lpm.getPositionLiquidity(dfmBaseBefore.tokenId);
-    uint128 dfmLimitLiqBefore = lpm.getPositionLiquidity(dfmLimitBefore.tokenId);
-    
+    (uint256 dfmBaseIdBefore, uint256 dfmLimitIdBefore) = vault.getPoolPositions(dfmPid);
+    uint128 dfmBaseLiqBefore = lpm.getPositionLiquidity(dfmBaseIdBefore);
+    uint128 dfmLimitLiqBefore = lpm.getPositionLiquidity(dfmLimitIdBefore);
+
     console2.log("\n=== DFM Positions Before Migration ===");
-    console2.log("DFM base tokenId", dfmBaseBefore.tokenId);
+    console2.log("DFM base tokenId", dfmBaseIdBefore);
     console2.log("DFM base liquidity", dfmBaseLiqBefore);
-    console2.log("DFM limit tokenId", dfmLimitBefore.tokenId);
+    console2.log("DFM limit tokenId", dfmLimitIdBefore);
     console2.log("DFM limit liquidity", dfmLimitLiqBefore);
 
     // Get engine positions before migration (should be none except bootstrap)
@@ -283,13 +285,13 @@ contract AegisDFFMigrationTest is Base_Test {
 
     // Perform migration
     console2.log("\n=== Migrate DFM to Engine ===");
-    
+
     vm.prank(owner);
     vault.removePool(enginePid);
 
     vm.prank(owner);
-    (uint128 engineBaseLiq, uint128 engineLimitLiq) = vault.migratePoolToEngine(dfmPid, engineKey);
-    
+    (uint128 engineBaseLiq, uint128 engineLimitLiq) = vault.migratePoolFromV1ToV2(dfmPid, engineKey, 0, 0);
+
     console2.log("Engine base liquidity (shares)", engineBaseLiq);
     console2.log("Engine limit liquidity", engineLimitLiq);
 
@@ -300,17 +302,17 @@ contract AegisDFFMigrationTest is Base_Test {
     console2.log("DFM pool removed from vault");
 
     // Verify engine positions are created
-    (AegisTypes.PositionInfo memory engineBase, AegisTypes.PositionInfo memory engineLimit) = vault.getPoolPositions(enginePid);
+    (, uint256 engineLimitId) = vault.getPoolPositions(enginePid);
     uint256 engineSharesAfter = engine.balanceOf(address(vault), engineShareId);
-    
+
     console2.log("\n=== Engine Positions After Migration ===");
     console2.log("Engine shares after", engineSharesAfter);
     console2.log("Engine shares gained", engineSharesAfter - engineSharesBefore);
     console2.log("Engine base liquidity returned", engineBaseLiq);
-    console2.log("Engine limit tokenId", engineLimit.tokenId);
-    
-    if (engineLimit.tokenId != 0) {
-      uint128 engineLimitLiqOnChain = lpm.getPositionLiquidity(engineLimit.tokenId);
+    console2.log("Engine limit tokenId", engineLimitId);
+
+    if (engineLimitId != 0) {
+      uint128 engineLimitLiqOnChain = lpm.getPositionLiquidity(engineLimitId);
       console2.log("Engine limit liquidity on-chain", engineLimitLiqOnChain);
       assertEq(engineLimitLiqOnChain, engineLimitLiq, "Engine limit liquidity mismatch");
     }
@@ -334,9 +336,7 @@ contract AegisDFFMigrationTest is Base_Test {
   function _swapIntoDfmPosition(uint256 amount) internal {
     PoolSwapTest.TestSettings memory settings = PoolSwapTest.TestSettings({ takeClaims: false, settleUsingBurn: false });
     SwapParams memory params = SwapParams({
-      zeroForOne: false,
-      amountSpecified: -int256(amount),
-      sqrtPriceLimitX96: TickMath.MAX_SQRT_PRICE - 1
+      zeroForOne: false, amountSpecified: -int256(amount), sqrtPriceLimitX96: TickMath.MAX_SQRT_PRICE - 1
     });
     vm.prank(user1);
     swapRouter.swap(poolKey, params, settings, bytes(""));

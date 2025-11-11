@@ -37,14 +37,14 @@ contract AegisDFFComprehensiveRebalanceTest is AegisDFFRebalanceFlowTest {
       vm.roll(block.number + 1);
 
       vm.prank(owner);
-      (uint128 baseMinted,) = vault.rebalanceFullRange(dfmPid);
+      (uint128 baseMinted,) = vault.rebalanceFullRange(dfmPid, false);
       if (baseMinted > 0) {
         baseMintedAtLeastOnce = true;
       }
 
-      (AegisTypes.PositionInfo memory basePos,) = vault.getPoolPositions(dfmPid);
-      if (basePos.tokenId != 0) {
-        uint128 baseLiquidityOnChain = lpm.getPositionLiquidity(basePos.tokenId);
+      (uint256 baseId,) = vault.getPoolPositions(dfmPid);
+      if (baseId != 0) {
+        uint128 baseLiquidityOnChain = lpm.getPositionLiquidity(baseId);
         baseSnapshots[i] = baseLiquidityOnChain;
 
         console2.log("DFM iteration", i);
@@ -64,8 +64,8 @@ contract AegisDFFComprehensiveRebalanceTest is AegisDFFRebalanceFlowTest {
 
     assertTrue(baseMintedAtLeastOnce, "DFM cycles never minted base liquidity");
 
-    (AegisTypes.PositionInfo memory finalBasePos,) = vault.getPoolPositions(dfmPid);
-    assertTrue(finalBasePos.tokenId != 0, "DFM base position missing at end");
+    (uint256 finalBaseId,) = vault.getPoolPositions(dfmPid);
+    assertTrue(finalBaseId != 0, "DFM base position missing at end");
 
     console2.log("DFM base liquidity start", uint256(baseSnapshots[0]));
     console2.log("DFM base liquidity end", uint256(baseSnapshots[LOOP_ITERATIONS - 1]));
@@ -95,7 +95,7 @@ contract AegisDFFComprehensiveRebalanceTest is AegisDFFRebalanceFlowTest {
       uint256 sharesBefore = engine.balanceOf(address(vault), engineShareId);
 
       vm.prank(owner);
-      (uint128 baseMinted,) = vault.rebalanceFullRange(enginePid);
+      (uint128 baseMinted,) = vault.rebalanceFullRange(enginePid, false);
       assertGt(baseMinted, 0, "Engine rebalance should mint base liquidity");
 
       uint256 sharesAfter = engine.balanceOf(address(vault), engineShareId);

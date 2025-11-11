@@ -12,20 +12,19 @@ import { PoolId, PoolIdLibrary } from "@uniswap/v4-core/src/types/PoolId.sol";
 import { Currency, CurrencyLibrary } from "@uniswap/v4-core/src/types/Currency.sol";
 import { TickMath } from "@uniswap/v4-core/src/libraries/TickMath.sol";
 import { StateLibrary } from "@uniswap/v4-core/src/libraries/StateLibrary.sol";
+import { IHooks } from "@uniswap/v4-core/src/interfaces/IHooks.sol";
 
 import { IPositionManager } from "@uniswap/v4-periphery/src/interfaces/IPositionManager.sol";
 import { PositionInfoLibrary, PositionInfo } from "@uniswap/v4-periphery/src/libraries/PositionInfoLibrary.sol";
-import { Actions } from "@uniswap/v4-periphery/src/libraries/Actions.sol";
 import { PositionConfig } from "v4-periphery/test/shared/PositionConfig.sol";
-
 import { SafeERC20 } from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import { MockERC20 } from "solmate/src/test/utils/mocks/MockERC20.sol";
 
 import { AegisDFF } from "../../../contracts/AegisDFF.sol";
 import { IUniversalRouter } from "../../../contracts/interfaces/external/IUniversalRouter.sol";
-import { AegisTypes } from "../../../contracts/libraries/AegisTypes.sol";
 import { IAegisErrors } from "../../../contracts/interfaces/IAegisErrors.sol";
 import { IAegisRouterV1 } from "@solo-labs/aegis-engine/contracts/interfaces/IAegisRouterV1.sol";
+import { AegisDFFPositionLib } from "../../../contracts/libraries/AegisDFFPositionLib.sol";
 
 import { Spot } from "aegis-dfm/Spot.sol";
 import { console2 } from "forge-std/console2.sol";
@@ -39,7 +38,7 @@ contract AegisDFFSeedPoolV2Test is Base_Test {
 
   AegisDFF internal vault;
   Spot internal spotHook;
-  
+
   PoolKey internal dfmKey;
   PoolId internal dfmPid;
 
@@ -57,18 +56,16 @@ contract AegisDFFSeedPoolV2Test is Base_Test {
     blueToken = Currency.unwrap(currency1);
 
     // Deploy mock router (AegisDFF needs it in constructor but SeedPoolV2 tests don't use engine)
-    IAegisRouterV1 mockRouter = IAegisRouterV1(makeAddr("mockRouter"));
     IUniversalRouter mockUniversalRouter = IUniversalRouter(makeAddr("mockUniversalRouter"));
-    
+
     // Deploy vault
     vault = new AegisDFF(
-      IERC20Metadata(agToken), 
-      "TestVault", 
-      permit2, 
-      block.timestamp, 
-      manager, 
+      IERC20Metadata(agToken),
+      "TestVault",
+      permit2,
+      block.timestamp,
+      manager,
       IPositionManager(address(lpm)),
-      mockRouter,
       mockUniversalRouter
     );
     vault.transferOwnership(vaultOwner);
@@ -82,19 +79,23 @@ contract AegisDFFSeedPoolV2Test is Base_Test {
 
     // Register hook and add pool to vault
     vm.startPrank(vaultOwner);
-    vault.setSpotHook(address(spotHook), true);
+    vault.setV1Hook(IHooks(address(spotHook)), true);
     vault.addPool(dfmKey);
     vm.stopPrank();
 
     // Fund vault with AG tokens
     deal(agToken, address(vault), 10e24);
-    
+
     // Setup Permit2 approvals for vault
     vm.startPrank(vaultOwner);
-    vault.approvePermit2Token(agToken, type(uint160).max, type(uint48).max);
-    vault.approvePermit2Token(blueToken, type(uint160).max, type(uint48).max);
+    vault.approveToken(agToken);
+    vault.approveToken(blueToken);
     vm.stopPrank();
-    
+
+    // Warp time forward to allow TWAP oracle to accumulate observations
+    // Vault requires 60 second TWAP for redemptions, so we warp 5 minutes to be safe
+    vm.warp(block.timestamp + 5 minutes);
+
     console2.log("\n=== Setup Complete ===");
     console2.log("Vault:", address(vault));
     console2.log("AG Token:", agToken);
@@ -106,86 +107,85 @@ contract AegisDFFSeedPoolV2Test is Base_Test {
   /// @notice Test seeding with AG as token0 (position above price)
   function test_seedPool_AGisToken0() public {
     console2.log("\n=== Test: Seed Pool (AG is Token0) ===");
-    
+
     // Get initial state
     (uint160 sqrtPriceX96Before, int24 tickBefore,,) = StateLibrary.getSlot0(manager, dfmPid);
     console2.log("Initial tick:", tickBefore);
     console2.log("Initial sqrtPrice:", sqrtPriceX96Before);
-    
+
     uint256 vaultBalanceBefore = IERC20(agToken).balanceOf(address(vault));
     console2.log("Vault AG balance before:", vaultBalanceBefore);
-    
+
     // Seed the pool
     vm.prank(vaultOwner);
     uint256 tokenId = vault.seedPool(dfmPid, SEED_AMOUNT);
-    
+
     console2.log("\n--- After Seeding ---");
     console2.log("Minted NFT tokenId:", tokenId);
-    
+
     // Verify NFT was minted to vault
     assertEq(IERC721(address(lpm)).ownerOf(tokenId), address(vault), "Vault should own the NFT");
-    
+
     // Get position info from PositionManager
     (PoolKey memory nftPoolKey, PositionInfo posInfo) = lpm.getPoolAndPositionInfo(tokenId);
     int24 tickLower = posInfo.tickLower();
     int24 tickUpper = posInfo.tickUpper();
     uint128 liquidity = lpm.getPositionLiquidity(tokenId);
-    
+
     console2.log("Position tickLower:", tickLower);
     console2.log("Position tickUpper:", tickUpper);
     console2.log("Position liquidity:", liquidity);
-    
+
     // Verify position is stored in vault
-    (AegisTypes.PositionInfo memory basePos, AegisTypes.PositionInfo memory limitPos) = 
-      vault.getPoolPositions(dfmPid);
-    
-    assertEq(basePos.tokenId, 0, "Base position should be empty");
-    assertEq(limitPos.tokenId, tokenId, "Limit position should store the NFT tokenId");
-    
+    (uint256 baseId, uint256 limitId) = vault.getPoolPositions(dfmPid);
+
+    assertEq(baseId, 0, "Base position should be empty");
+    assertEq(limitId, tokenId, "Limit position should store the NFT tokenId");
+
     // Verify position is above current price (AG is token0)
     int24 alignedTick = (tickBefore / dfmKey.tickSpacing) * dfmKey.tickSpacing;
     int24 expectedLower = alignedTick + dfmKey.tickSpacing;
     int24 expectedUpper = TickMath.MAX_TICK - (TickMath.MAX_TICK % dfmKey.tickSpacing);
-    
+
     console2.log("Expected tickLower:", expectedLower);
     console2.log("Expected tickUpper:", expectedUpper);
-    
+
     assertEq(tickLower, expectedLower, "Tick lower should be 1 spacing above aligned tick");
     assertEq(tickUpper, expectedUpper, "Tick upper should be at MAX_TICK");
     assertGt(liquidity, 0, "Should have non-zero liquidity");
-    
+
     // Verify pool key matches
     assertEq(Currency.unwrap(nftPoolKey.currency0), Currency.unwrap(dfmKey.currency0), "Currency0 should match");
     assertEq(Currency.unwrap(nftPoolKey.currency1), Currency.unwrap(dfmKey.currency1), "Currency1 should match");
-    
+
     // Verify AG was spent
     uint256 vaultBalanceAfter = IERC20(agToken).balanceOf(address(vault));
     console2.log("Vault AG balance after:", vaultBalanceAfter);
     assertLt(vaultBalanceAfter, vaultBalanceBefore, "AG should have been spent");
-    
+
     console2.log("\n[PASS] Test passed: Position created above price");
   }
 
   /// @notice Test that seeding fails if pool already has positions
   function test_seedPool_revertsIfAlreadySeeded() public {
     console2.log("\n=== Test: Cannot Seed Twice ===");
-    
+
     // Seed once
     vm.prank(vaultOwner);
     vault.seedPool(dfmPid, SEED_AMOUNT);
-    
+
     // Try to seed again
     vm.prank(vaultOwner);
     vm.expectRevert(IAegisErrors.ActivePositions.selector);
     vault.seedPool(dfmPid, SEED_AMOUNT);
-    
+
     console2.log("[PASS] Test passed: Correctly rejects duplicate seeding");
   }
 
-  /// @notice Test that seeding fails if pool is not initialized
+  /// @notice Test that adding an uninitialized pool fails
   function test_seedPool_revertsIfPoolNotInitialized() public {
-    console2.log("\n=== Test: Cannot Seed Uninitialized Pool ===");
-    
+    console2.log("\n=== Test: Cannot Add Uninitialized Pool ===");
+
     // Create uninitialized pool
     PoolKey memory uninitKey = PoolKey({
       currency0: currency0,
@@ -194,29 +194,24 @@ contract AegisDFFSeedPoolV2Test is Base_Test {
       tickSpacing: 60,
       hooks: spotHook
     });
-    PoolId uninitPid = uninitKey.toId();
-    
-    // Add to vault but don't initialize
+
+    // Try to add uninitialized pool - should revert with PoolNotInitialized
     vm.prank(vaultOwner);
+    vm.expectRevert(abi.encodeWithSignature("PoolNotInitialized()"));
     vault.addPool(uninitKey);
-    
-    // Try to seed
-    vm.prank(vaultOwner);
-    vm.expectRevert(); // Will revert with PoolNotInitialized
-    vault.seedPool(uninitPid, SEED_AMOUNT);
-    
+
     console2.log("[PASS] Test passed: Correctly rejects uninitialized pool");
   }
 
   /// @notice Test that tick calculation is correct at tick spacing boundary
   function test_seedPool_tickCalculationAtBoundary() public {
     console2.log("\n=== Test: Tick Calculation at Spacing Boundary ===");
-    
+
     // Move price to exactly a tick spacing boundary
     // Current tick should be exactly divisible by tickSpacing
     int24 targetTick = 0; // Perfectly aligned
     uint160 targetSqrtPrice = TickMath.getSqrtPriceAtTick(targetTick);
-    
+
     // Create new pool at boundary
     PoolKey memory boundaryKey = PoolKey({
       currency0: currency0,
@@ -226,69 +221,121 @@ contract AegisDFFSeedPoolV2Test is Base_Test {
       hooks: spotHook
     });
     PoolId boundaryPid = boundaryKey.toId();
-    
+
     manager.initialize(boundaryKey, targetSqrtPrice);
-    
+
     vm.prank(vaultOwner);
     vault.addPool(boundaryKey);
-    
+
     // Fund with test token
     deal(Currency.unwrap(boundaryKey.currency1), address(this), 10e24);
-    
-    // Seed
+
+    // Warp time forward to accumulate TWAP observations for new pool
+    vm.warp(block.timestamp + 5 minutes);
+
+    // Seed and capture vault balance before/after to ensure AG is spent
+    uint256 vaultAgBefore = IERC20(agToken).balanceOf(address(vault));
+    uint256 otherTokenBefore = IERC20(Currency.unwrap(boundaryKey.currency1)).balanceOf(address(vault));
+
     vm.prank(vaultOwner);
     uint256 tokenId = vault.seedPool(boundaryPid, SEED_AMOUNT);
-    
+
     // Get position
     (, PositionInfo posInfo) = lpm.getPoolAndPositionInfo(tokenId);
+    uint128 liquidity = lpm.getPositionLiquidity(tokenId);
     int24 tickLower = posInfo.tickLower();
     int24 tickUpper = posInfo.tickUpper();
-    
+
     console2.log("Boundary tick:", targetTick);
     console2.log("Position tickLower:", tickLower);
     console2.log("Position tickUpper:", tickUpper);
-    
+    console2.log("Boundary position liquidity:", liquidity);
+
+    // Strict checks: vault owns NFT, stored in limit slot, liquidity > 0, AG spent
+    assertEq(IERC721(address(lpm)).ownerOf(tokenId), address(vault), "Vault should own boundary NFT");
+    (uint256 baseIdAfter, uint256 limitIdAfter) = vault.getPoolPositions(boundaryPid);
+    assertEq(baseIdAfter, 0, "Boundary base slot should remain empty");
+    assertEq(limitIdAfter, tokenId, "Boundary limit slot should store tokenId");
+    assertGt(liquidity, 0, "Boundary position must have liquidity");
+
+    uint256 vaultAgAfter = IERC20(agToken).balanceOf(address(vault));
+    uint256 otherTokenAfter = IERC20(Currency.unwrap(boundaryKey.currency1)).balanceOf(address(vault));
+
+    assertEq(otherTokenAfter, otherTokenBefore, "Boundary seed should not consume non-AG tokens");
+
+    uint256 agSpent = vaultAgBefore - vaultAgAfter;
+    uint256 tolerance = 1;
+    assertTrue(
+      agSpent + tolerance >= SEED_AMOUNT && agSpent <= SEED_AMOUNT,
+      "Boundary seed should spend the entire AG seed amount (within rounding tolerance)"
+    );
+
     // Verify position is still safely away from boundary
     int24 expectedLower = targetTick + boundaryKey.tickSpacing;
     assertEq(tickLower, expectedLower, "Even at boundary, should be 1 spacing away");
     assertGt(tickLower, targetTick, "Position should be above current tick");
-    
+
     console2.log("[PASS] Test passed: Correct tick calculation at boundary");
   }
 
   /// @notice Test position can be queried via PositionManager
-  function test_seedPool_positionIsQueryable() public {
+  function test_seedPoolAmountsAndPositions() public {
     console2.log("\n=== Test: Position is Queryable ===");
-    
+
+    // Capture vault balances to ensure seeding spends funds
+    uint256 vaultAgBefore = IERC20(agToken).balanceOf(address(vault));
+    uint256 otherTokenBefore = IERC20(Currency.unwrap(dfmKey.currency1)).balanceOf(address(vault));
+
     vm.prank(vaultOwner);
     uint256 tokenId = vault.seedPool(dfmPid, SEED_AMOUNT);
-    
+
     // Query directly from PositionManager
     uint128 liquidity = lpm.getPositionLiquidity(tokenId);
     (PoolKey memory poolKey, PositionInfo posInfo) = lpm.getPoolAndPositionInfo(tokenId);
-    
+
     assertGt(liquidity, 0, "Should have liquidity");
-    assertEq(
-      Currency.unwrap(poolKey.currency0), 
-      Currency.unwrap(dfmKey.currency0), 
-      "Pool key should match"
-    );
-    
+    assertEq(Currency.unwrap(poolKey.currency0), Currency.unwrap(dfmKey.currency0), "Pool key should match");
+
     int24 tickLower = posInfo.tickLower();
     int24 tickUpper = posInfo.tickUpper();
     console2.log("Queried liquidity:", liquidity);
     console2.log("Queried tickLower:", tickLower);
     console2.log("Queried tickUpper:", tickUpper);
-    
+
+    // Confirm ticks match AG-sided range (closest AG tick to infinity)
+    (, int24 currentTick,,) = StateLibrary.getSlot0(manager, dfmPid);
+    int24 alignedTick = (currentTick / dfmKey.tickSpacing) * dfmKey.tickSpacing;
+    (, int24 fullRangeUpper) = AegisDFFPositionLib.getFullRangeTicks(dfmKey.tickSpacing);
+    int24 expectedLower = alignedTick + dfmKey.tickSpacing;
+    assertEq(tickLower, expectedLower, "Tick lower should be nearest AG-side spacing above current tick");
+    assertEq(tickUpper, fullRangeUpper, "Tick upper should extend to infinity on AG side");
+
+    // Additional strict assertions: vault owns NFT, stored in limit slot, AG spent
+    assertEq(IERC721(address(lpm)).ownerOf(tokenId), address(vault), "Vault should own seeded NFT");
+    (uint256 baseIdAfter, uint256 limitIdAfter) = vault.getPoolPositions(dfmPid);
+    assertEq(baseIdAfter, 0, "Base position should remain empty");
+    assertEq(limitIdAfter, tokenId, "Limit position should store seeded NFT");
+
+    uint256 vaultAgAfter = IERC20(agToken).balanceOf(address(vault));
+    uint256 otherTokenAfter = IERC20(Currency.unwrap(dfmKey.currency1)).balanceOf(address(vault));
+
+    assertEq(otherTokenAfter, otherTokenBefore, "Seed should not consume the non-AG token");
+
+    uint256 agSpent = vaultAgBefore - vaultAgAfter;
+    uint256 tolerance = 1;
+    assertTrue(
+      agSpent + tolerance >= SEED_AMOUNT && agSpent <= SEED_AMOUNT,
+      "Vault should spend the entire AG seed amount (within rounding tolerance)"
+    );
+
     console2.log("[PASS] Test passed: Position is properly queryable");
   }
 
   function test_seedPoolFromPosition_transfersNFTIntoVault() public {
     // Ensure pool starts without stored positions
-    (AegisTypes.PositionInfo memory baseBefore, AegisTypes.PositionInfo memory limitBefore) =
-      vault.getPoolPositions(dfmPid);
-    assertEq(baseBefore.tokenId, 0, "Base position should be empty before seeding");
-    assertEq(limitBefore.tokenId, 0, "Limit position should be empty before seeding");
+    (uint256 baseIdBefore, uint256 limitIdBefore) = vault.getPoolPositions(dfmPid);
+    assertEq(baseIdBefore, 0, "Base position should be empty before seeding");
+    assertEq(limitIdBefore, 0, "Limit position should be empty before seeding");
 
     // Fund vaultOwner with tokens and approvals for PositionManager
     deal(agToken, vaultOwner, 5e24);
@@ -301,14 +348,16 @@ contract AegisDFFSeedPoolV2Test is Base_Test {
     uint256 tokenId = lpm.nextTokenId();
 
     // Mint a full-range position to vaultOwner that we will transfer into the vault
+    // Note: The mint helper from Base_Test uses block.timestamp + 1 as deadline,
+    // so we need to ensure we're not too far in the future
+    vm.warp(1); // Reset to early timestamp for mint deadline
+
     vm.startPrank(vaultOwner);
-    mint(
-      PositionConfig({ poolKey: dfmKey, tickLower: tickLower, tickUpper: tickUpper }),
-      1e12,
-      vaultOwner,
-      bytes("")
-    );
+    mint(PositionConfig({ poolKey: dfmKey, tickLower: tickLower, tickUpper: tickUpper }), 1e12, vaultOwner, bytes(""));
     vm.stopPrank();
+
+    // Warp back forward to allow TWAP to work
+    vm.warp(block.timestamp + 5 minutes);
 
     uint128 liquidityMinted = lpm.getPositionLiquidity(tokenId);
     assertGt(liquidityMinted, 0, "Seed NFT should have liquidity");
@@ -323,9 +372,8 @@ contract AegisDFFSeedPoolV2Test is Base_Test {
     // Vault should now own the NFT and store it as the limit position
     assertEq(IERC721(address(lpm)).ownerOf(tokenId), address(vault), "Vault should own seeded NFT");
 
-    (AegisTypes.PositionInfo memory baseAfter, AegisTypes.PositionInfo memory limitAfter) =
-      vault.getPoolPositions(dfmPid);
-    assertEq(baseAfter.tokenId, 0, "Base position should remain empty");
-    assertEq(limitAfter.tokenId, tokenId, "Limit position should record seeded tokenId");
+    (uint256 baseIdAfter, uint256 limitIdAfter) = vault.getPoolPositions(dfmPid);
+    assertEq(baseIdAfter, 0, "Base position should remain empty");
+    assertEq(limitIdAfter, tokenId, "Limit position should record seeded tokenId");
   }
 }

@@ -1,9 +1,21 @@
 [[dependencies]]
+name = "@ethereum-optimism/optimism"
+version = "develop"
+git = "https://github.com/ethereum-optimism/optimism.git"
+rev = "22f2405a4e57a08f2abd6e100a671c849b8726b7"
+
+[[dependencies]]
 name = "@openzeppelin-contracts"
 version = "5.3.0"
 url = "https://soldeer-revisions.s3.amazonaws.com/@openzeppelin-contracts/5_3_0_10-04-2025_10:51:50_contracts.zip"
 checksum = "fa2bc3db351137c4d5eb32b738a814a541b78e87fbcbfeca825e189c4c787153"
 integrity = "d69addf252dfe0688dcd893a7821cbee2421f8ce53d95ca0845a59530043cfd1"
+
+[[dependencies]]
+name = "@solady"
+version = "0.0.245"
+git = "https://github.com/Vectorized/solady.git"
+rev = "v0.0.245"
 
 [[dependencies]]
 name = "@solo-labs/aegis-engine"

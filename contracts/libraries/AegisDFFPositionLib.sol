@@ -1,24 +1,27 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.25;
 
-import { IERC20 } from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import { IERC721 } from "@openzeppelin/contracts/token/ERC721/IERC721.sol";
+import { SafeCast } from "@openzeppelin/contracts/utils/math/SafeCast.sol";
 import { Currency, CurrencyLibrary } from "@uniswap/v4-core/src/types/Currency.sol";
 import { PoolKey } from "@uniswap/v4-core/src/types/PoolKey.sol";
 import { PoolId, PoolIdLibrary } from "@uniswap/v4-core/src/types/PoolId.sol";
-import { BalanceDelta } from "@uniswap/v4-core/src/types/BalanceDelta.sol";
 import { IPoolManager } from "@uniswap/v4-core/src/interfaces/IPoolManager.sol";
 import { IPositionManager } from "@uniswap/v4-periphery/src/interfaces/IPositionManager.sol";
 import { IAllowanceTransfer } from "permit2/src/interfaces/IAllowanceTransfer.sol";
 import { Actions } from "@uniswap/v4-periphery/src/libraries/Actions.sol";
 import { LiquidityAmounts } from "aegis-dfm/libraries/LiquidityAmounts.sol";
 import { TickMath } from "@uniswap/v4-core/src/libraries/TickMath.sol";
+import { SqrtPriceMath } from "@uniswap/v4-core/src/libraries/SqrtPriceMath.sol";
 import { StateLibrary } from "@uniswap/v4-core/src/libraries/StateLibrary.sol";
+import { FullMath } from "@uniswap/v4-core/src/libraries/FullMath.sol";
 
 import { AegisTypes } from "./AegisTypes.sol";
 import { IAegisErrors } from "../interfaces/IAegisErrors.sol";
 import { IAegisRouterV1 } from "@solo-labs/aegis-engine/contracts/interfaces/IAegisRouterV1.sol";
+import { IAegisEngine } from "@solo-labs/aegis-engine/contracts/interfaces/IAegisEngine.sol";
 import { AegisRouterActions } from "@solo-labs/aegis-engine/contracts/libraries/router/AegisRouterActions.sol";
+import { AegisStateLibrary } from "@solo-labs/aegis-engine/contracts/libraries/ae/state/AegisStateLibrary.sol";
 
 /// @notice Library for managing positions via PositionManager NFTs
 /// @dev Replaces direct PoolManager unlock callbacks with PositionManager actions
@@ -108,8 +111,8 @@ library AegisDFFPositionLib {
     (uint256 amount0Needed, uint256 amount1Needed) =
       getAmountsForLiquidity(ctx.sqrtPriceX96, tickLower, tickUpper, liquidity);
 
-    // Note: Permit2 approvals for both tokens are done once in addPool()
-    // No need to approve on every position mint
+    // Note: Permit2 approvals for both tokens must be done via approveToken() before pool operations
+    // These approvals are persistent (once per token), so no need to approve on every position mint
 
     // Mint position
     bytes memory actions = new bytes(3);
@@ -131,8 +134,15 @@ library AegisDFFPositionLib {
     params[1] = abi.encode(slot.key.currency0);
     params[2] = abi.encode(slot.key.currency1);
 
+    uint256 nativeAmount;
+    if (slot.key.currency0.isAddressZero()) {
+      nativeAmount = amount0Needed;
+    } else if (slot.key.currency1.isAddressZero()) {
+      nativeAmount = amount1Needed;
+    }
+
     tokenId = ctx.positionManager.nextTokenId();
-    ctx.positionManager.modifyLiquidities(abi.encode(actions, params), block.timestamp);
+    ctx.positionManager.modifyLiquidities{ value: nativeAmount }(abi.encode(actions, params), block.timestamp);
 
     // Store tokenId
     if (isBase) {
@@ -207,7 +217,7 @@ library AegisDFFPositionLib {
     uint128 liquidity = positionManager.getPositionLiquidity(tokenId);
     if (liquidity == 0) return;
 
-    // Decrease position and burn NFT
+    // Decrease position and burn NFT (automatically collects principal + fees)
     _decreasePosition(positionManager, slot.key, tokenId, liquidity, 0, 0, true);
   }
 
@@ -263,36 +273,31 @@ library AegisDFFPositionLib {
   }
 
   /// @notice Calculates liquidity for a single-sided position
-  /// @param sqrtPriceX96 Current sqrt price
   /// @param tickLower Lower tick of range
   /// @param tickUpper Upper tick of range
   /// @param amount Token amount
   /// @param isToken0 Whether the token is token0
   /// @return liquidity The calculated liquidity
-  function getLiquidityForSingleSide(
-    uint160 sqrtPriceX96,
-    int24 tickLower,
-    int24 tickUpper,
-    uint256 amount,
-    bool isToken0
-  ) external pure returns (uint128 liquidity) {
-    return _getLiquidityForSingleSide(sqrtPriceX96, tickLower, tickUpper, amount, isToken0);
+  function getLiquidityForSingleSide(int24 tickLower, int24 tickUpper, uint256 amount, bool isToken0)
+    external
+    pure
+    returns (uint128 liquidity)
+  {
+    return _getLiquidityForSingleSide(tickLower, tickUpper, amount, isToken0);
   }
 
-  function _getLiquidityForSingleSide(
-    uint160 sqrtPriceX96,
-    int24 tickLower,
-    int24 tickUpper,
-    uint256 amount,
-    bool isToken0
-  ) private pure returns (uint128 liquidity) {
+  function _getLiquidityForSingleSide(int24 tickLower, int24 tickUpper, uint256 amount, bool isToken0)
+    private
+    pure
+    returns (uint128 liquidity)
+  {
     uint160 sqrtLower = TickMath.getSqrtPriceAtTick(tickLower);
     uint160 sqrtUpper = TickMath.getSqrtPriceAtTick(tickUpper);
 
     if (isToken0) {
-      liquidity = LiquidityAmounts.getLiquidityForAmount0(sqrtPriceX96, sqrtUpper, amount);
+      liquidity = LiquidityAmounts.getLiquidityForAmount0(sqrtLower, sqrtUpper, amount);
     } else {
-      liquidity = LiquidityAmounts.getLiquidityForAmount1(sqrtLower, sqrtPriceX96, amount);
+      liquidity = LiquidityAmounts.getLiquidityForAmount1(sqrtLower, sqrtUpper, amount);
     }
   }
 
@@ -331,7 +336,15 @@ library AegisDFFPositionLib {
     uint160 sqrtLower = TickMath.getSqrtPriceAtTick(tickLower);
     uint160 sqrtUpper = TickMath.getSqrtPriceAtTick(tickUpper);
 
-    return LiquidityAmounts.getAmountsForLiquidity(sqrtPriceX96, sqrtLower, sqrtUpper, liquidity);
+    // LiquidityAmounts floors; SqrtPriceMath lets us round up so settlements stay whole.
+    if (sqrtPriceX96 <= sqrtLower) {
+      amount0 = SqrtPriceMath.getAmount0Delta(sqrtLower, sqrtUpper, liquidity, true);
+    } else if (sqrtPriceX96 < sqrtUpper) {
+      amount0 = SqrtPriceMath.getAmount0Delta(sqrtPriceX96, sqrtUpper, liquidity, true);
+      amount1 = SqrtPriceMath.getAmount1Delta(sqrtLower, sqrtPriceX96, liquidity, true);
+    } else {
+      amount1 = SqrtPriceMath.getAmount1Delta(sqrtLower, sqrtUpper, liquidity, true);
+    }
   }
 
   /// @notice Aligns a tick to the nearest valid tick for the given spacing
@@ -408,7 +421,16 @@ library AegisDFFPositionLib {
 
       if (liquidityDelta > 0) {
         (uint256 agSpent, uint256 otherSpent) = _executeEngineDeposit(
-          ctx, pid, currency0, currency1, agIsToken0, liquidityDelta, amount0Desired, amount1Desired
+          ctx,
+          pid,
+          currency0,
+          currency1,
+          agIsToken0,
+          liquidityDelta,
+          amount0Desired,
+          amount1Desired,
+          baseLower,
+          baseUpper
         );
         baseLiquidity = liquidityDelta;
         agBudget = agSpent >= agBudget ? 0 : agBudget - agSpent;
@@ -417,7 +439,9 @@ library AegisDFFPositionLib {
     }
 
     // Create tail position with any remaining tokens
-    if (agBudget > 0 || otherBudget > 0) {
+    // Only create if the greater of the two budgets exceeds the minimum threshold
+    uint256 maxBudget = agBudget > otherBudget ? agBudget : otherBudget;
+    if (maxBudget > 1000) {
       if (limitLower == 0 && limitUpper == 0) {
         limitLiquidity = _createAutoTailPosition(ctx, slot, agBudget, otherBudget);
       } else {
@@ -488,31 +512,34 @@ library AegisDFFPositionLib {
     }
 
     // Mint limit position with remaining budget
-    if (agBudget > 0 || otherBudget > 0) {
+    // Only create if the greater of the two budgets exceeds the minimum threshold
+    uint256 maxBudget = agBudget > otherBudget ? agBudget : otherBudget;
+    if (maxBudget > 1000) {
       int24 limitLower;
       int24 limitUpper;
       uint128 limitLiq;
 
-      if (agBudget > 0) {
+      // Use the larger budget to avoid creating positions with dust
+      if (agBudget >= otherBudget) {
         if (ctx.agIsToken0) {
-          limitLower = ((ctx.currentTick / tickSpacing) + 1) * tickSpacing;
+          limitLower = alignTickToSpacing(ctx.currentTick, tickSpacing, false) + tickSpacing;
           limitUpper = fullRangeUpper;
         } else {
           limitLower = fullRangeLower;
-          limitUpper = (ctx.currentTick / tickSpacing) * tickSpacing;
+          limitUpper = alignTickToSpacing(ctx.currentTick, tickSpacing, false) - tickSpacing;
         }
 
-        limitLiq = _getLiquidityForSingleSide(ctx.sqrtPriceX96, limitLower, limitUpper, agBudget, ctx.agIsToken0);
+        limitLiq = _getLiquidityForSingleSide(limitLower, limitUpper, agBudget, ctx.agIsToken0);
       } else {
         if (ctx.agIsToken0) {
           limitLower = fullRangeLower;
-          limitUpper = (ctx.currentTick / tickSpacing) * tickSpacing;
+          limitUpper = alignTickToSpacing(ctx.currentTick, tickSpacing, false) - tickSpacing;
         } else {
-          limitLower = ((ctx.currentTick / tickSpacing) + 1) * tickSpacing;
+          limitLower = alignTickToSpacing(ctx.currentTick, tickSpacing, false) + tickSpacing;
           limitUpper = fullRangeUpper;
         }
 
-        limitLiq = _getLiquidityForSingleSide(ctx.sqrtPriceX96, limitLower, limitUpper, otherBudget, !ctx.agIsToken0);
+        limitLiq = _getLiquidityForSingleSide(limitLower, limitUpper, otherBudget, !ctx.agIsToken0);
       }
 
       if (limitLiq > 0) {
@@ -596,7 +623,6 @@ library AegisDFFPositionLib {
 
     // Snapshot AG balance so we only redeploy tokens liberated from existing positions
     uint256 agBefore = agToken.balanceOfSelf();
-    uint256 otherBefore = otherToken.balanceOfSelf();
 
     // Pull existing positions first (collects both principal + fees)
     if (slot.baseId != 0) {
@@ -691,24 +717,25 @@ library AegisDFFPositionLib {
     int24 limitUpper;
     uint128 limitLiq;
 
-    if (agBudget > 0) {
+    // Use the larger budget to avoid creating positions with dust
+    if (agBudget >= otherBudget) {
       if (ctx.agIsToken0) {
-        limitLower = ((ctx.currentTick / tickSpacing) + 1) * tickSpacing;
+        limitLower = alignTickToSpacing(ctx.currentTick, tickSpacing, false) + tickSpacing;
         limitUpper = fullRangeUpper;
       } else {
         limitLower = fullRangeLower;
-        limitUpper = (ctx.currentTick / tickSpacing) * tickSpacing;
+        limitUpper = alignTickToSpacing(ctx.currentTick, tickSpacing, false) - tickSpacing;
       }
-      limitLiq = _getLiquidityForSingleSide(ctx.sqrtPriceX96, limitLower, limitUpper, agBudget, ctx.agIsToken0);
+      limitLiq = _getLiquidityForSingleSide(limitLower, limitUpper, agBudget, ctx.agIsToken0);
     } else {
       if (ctx.agIsToken0) {
         limitLower = fullRangeLower;
-        limitUpper = (ctx.currentTick / tickSpacing) * tickSpacing;
+        limitUpper = alignTickToSpacing(ctx.currentTick, tickSpacing, false) - tickSpacing;
       } else {
-        limitLower = ((ctx.currentTick / tickSpacing) + 1) * tickSpacing;
+        limitLower = alignTickToSpacing(ctx.currentTick, tickSpacing, false) + tickSpacing;
         limitUpper = fullRangeUpper;
       }
-      limitLiq = _getLiquidityForSingleSide(ctx.sqrtPriceX96, limitLower, limitUpper, otherBudget, !ctx.agIsToken0);
+      limitLiq = _getLiquidityForSingleSide(limitLower, limitUpper, otherBudget, !ctx.agIsToken0);
     }
 
     if (limitLiq > 0) {
@@ -738,7 +765,9 @@ library AegisDFFPositionLib {
     bool agIsToken0,
     uint128 liquidityDelta,
     uint256 amount0Desired,
-    uint256 amount1Desired
+    uint256 amount1Desired,
+    int24 tickLower,
+    int24 tickUpper
   ) private returns (uint256 agSpent, uint256 otherSpent) {
     // Note: Permit2 approvals for both tokens are done once in addPool()
     // No need to approve on every engine deposit
@@ -764,17 +793,67 @@ library AegisDFFPositionLib {
     IAegisRouterV1.ExecutionBatch[] memory batches = new IAegisRouterV1.ExecutionBatch[](1);
     batches[0] = IAegisRouterV1.ExecutionBatch({ requiresV4Unlock: true, actions: actions, params: params });
 
+    uint256 nativeValue;
+    // Permit2 handles ERC20 settlement, but ETH must be pre-funded: compute the exact native amount.
+    if (currency0.isAddressZero() || currency1.isAddressZero()) {
+      (uint256 amount0Required, uint256 amount1Required) =
+        getAmountsForLiquidity(ctx.sqrtPriceX96, tickLower, tickUpper, liquidityDelta);
+      nativeValue = currency0.isAddressZero() ? amount0Required : amount1Required;
+    }
+
     // Track balances
     uint256 bal0Before = currency0.balanceOfSelf();
     uint256 bal1Before = currency1.balanceOfSelf();
 
-    ctx.aegisRouter.execute(batches, block.timestamp + 1);
+    ctx.aegisRouter.execute{ value: nativeValue }(batches, block.timestamp + 1);
 
     uint256 spent0 = bal0Before - currency0.balanceOfSelf();
     uint256 spent1 = bal1Before - currency1.balanceOfSelf();
 
     agSpent = agIsToken0 ? spent0 : spent1;
     otherSpent = agIsToken0 ? spent1 : spent0;
+  }
+
+  /// @notice Withdraws all engine shares for a V2 pool
+  /// @param aegisRouter The Aegis router for executing engine operations
+  /// @param engine The Aegis engine instance
+  /// @param poolKey The pool key
+  /// @param pid The pool ID
+  function withdrawAllEngineShares(IAegisRouterV1 aegisRouter, IAegisEngine engine, PoolKey memory poolKey, PoolId pid)
+    internal
+  {
+    // Get vault's share balance
+    uint256 shareId = uint256(PoolId.unwrap(pid));
+    uint256 vaultShares = engine.balanceOf(address(this), shareId);
+    if (vaultShares == 0) return;
+
+    // Convert shares to liquidity
+    uint256 totalShares = AegisStateLibrary.getTotalSupply(engine, shareId);
+    if (totalShares == 0) revert IAegisErrors.EngineLiquidityUnavailable();
+
+    uint256 equityLWad = AegisStateLibrary.getMarketEquity(engine, pid);
+    if (equityLWad == 0) revert IAegisErrors.EngineLiquidityUnavailable();
+
+    uint256 liquidityToRedeem = FullMath.mulDiv(vaultShares, equityLWad, totalShares * 1e18);
+    if (liquidityToRedeem == 0) revert IAegisErrors.EngineLiquidityUnavailable();
+
+    uint128 liquidityAmount = SafeCast.toUint128(liquidityToRedeem);
+    int128 deltaLiquidity = -SafeCast.toInt128(int256(uint256(liquidityAmount)));
+
+    // Build router execution batch
+    bytes memory actions = new bytes(3);
+    actions[0] = bytes1(uint8(AegisRouterActions.AE_MODIFY_LIQUIDITY));
+    actions[1] = bytes1(uint8(AegisRouterActions.CLOSE_AE));
+    actions[2] = bytes1(uint8(AegisRouterActions.CLOSE_AE));
+
+    bytes[] memory params = new bytes[](3);
+    params[0] = abi.encode(pid, deltaLiquidity, address(this), uint256(0), uint128(0), uint128(0));
+    params[1] = abi.encode(poolKey.currency0);
+    params[2] = abi.encode(poolKey.currency1);
+
+    IAegisRouterV1.ExecutionBatch[] memory batches = new IAegisRouterV1.ExecutionBatch[](1);
+    batches[0] = IAegisRouterV1.ExecutionBatch({ requiresV4Unlock: true, actions: actions, params: params });
+    aegisRouter.execute(batches, block.timestamp + 1);
   }
 }
 

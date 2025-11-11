@@ -12,11 +12,17 @@ aegis-dfm/=dependencies/aegis-dfm-1.0.0/src/
 dependencies/aegis-dfm-1.0.0/:src/=dependencies/aegis-dfm-1.0.0/src/
 dependencies/aegis-dfm-1.0.0/:test/=dependencies/aegis-dfm-1.0.0/test/
 
+dependencies/@ethereum-optimism-optimism-develop/packages/contracts-bedrock/:scripts/=dependencies/@ethereum-optimism-optimism-develop/packages/contracts-bedrock/scripts
+
 @solo-labs/aegis-engine/=dependencies/@solo-labs-aegis-engine-1.0.0/
 @uniswap/universal-router/=dependencies/@uniswap-universal-router-main/
 @uniswap/v2-core/=dependencies/@uniswap-v2-core-1.0.1/
 @uniswap/v3-core/=dependencies/@uniswap-v3-core-1.0.0/
 @uniswap/v3-periphery/=dependencies/@uniswap-universal-router-main/lib/v3-periphery/
+@ethereum-optimism/optimism/=dependencies/@ethereum-optimism-optimism-develop/
+src/=dependencies/@ethereum-optimism-optimism-develop/packages/contracts-bedrock/src/
+interfaces/=dependencies/@ethereum-optimism-optimism-develop/packages/contracts-bedrock/interfaces/
+@solady-v0.0.245/=dependencies/@solady-0.0.245/src/
 
 forge-std/=dependencies/forge-std-1.10.0/src/
 

@@ -40,7 +40,6 @@ import { AegisDFFTwapGuard } from "./libraries/AegisDFFTwapGuard.sol";
 import { IUniversalRouter } from "./interfaces/external/IUniversalRouter.sol";
 
 import {
-  MAX_POOLS,
   MAX_BPS,
   POSITIONS_FEE_BPS,
   OTHER_FEE_BPS,
@@ -73,14 +72,16 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
   // Hook configuration
   mapping(IHooks => AegisTypes.HookVariant) private _hookVariants;
 
-  // TWAP guard configuration for rebalancing
-  uint32 private _rebalanceTwapPeriod;
-  uint24 private _rebalanceTwapMaxTicks;
+  // Unified TWAP guard configuration (shared between rebalance and redeem)
+  uint32 private _twapPeriod;
+  uint32 private _auxTwapPeriod;
 
-  // TWAP guard configuration for redemptions
-  uint32 private _redeemTwapPeriod;
-  uint32 private _redeemAuxTwapPeriod;
+  // Operation-specific tick deviation thresholds
+  uint24 private _rebalanceTwapMaxTicks;
   uint24 private _redeemTwapMaxTicks;
+
+  // Recently deleted tokens tracked for proportional redemptions
+  Currency[] private _recentlyDeletedTokens;
 
   // ========== ERRORS ==========
 
@@ -89,6 +90,8 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
   error NftLiquidityZero();
   error NftAgShortfall();
   error ZeroLiquidity();
+  error TokenInUse();
+  error TokenNotRecentlyDeleted();
 
   constructor(
     IERC20Metadata asset_,
@@ -111,11 +114,13 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
     UNIVERSAL_ROUTER = universalRouter_;
     REBALANCE_START = rebalanceStart_;
 
-    _rebalanceTwapPeriod = 60;
-    _rebalanceTwapMaxTicks = 50;
-    _redeemTwapPeriod = 60; // 1 minute TWAP
-    _redeemAuxTwapPeriod = 300; // 5 minute auxiliary TWAP
-    _redeemTwapMaxTicks = 100; // Default threshold
+    // Unified TWAP periods for both rebalance and redeem operations
+    _twapPeriod = 60; // 1 minute TWAP
+    _auxTwapPeriod = 300; // 5 minute auxiliary TWAP
+
+    // Different tick deviation thresholds: rebalance is stricter, redeem is more lenient
+    _rebalanceTwapMaxTicks = 10;
+    _redeemTwapMaxTicks = 100;
 
     // Mint initial 1 billion shares to deployer
     _mint(msg.sender, 1_000_000_000 * 10 ** decimals());
@@ -129,7 +134,10 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
     AegisTypes.PoolData storage slot = _poolRegistry.getData(pid);
     if (!slot.used) revert UnknownPool();
 
-    AegisDFFTwapGuard.enforceRebalanceTwapGuard(POOL_MANAGER, _rebalanceTwapPeriod, _rebalanceTwapMaxTicks, pid, slot);
+    // Use dual TWAP protection to prevent price manipulation attacks
+    AegisDFFTwapGuard.enforceRebalanceTwapGuard(
+      POOL_MANAGER, _twapPeriod, _auxTwapPeriod, _rebalanceTwapMaxTicks, pid, slot
+    );
     _;
   }
 
@@ -193,6 +201,26 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
     return _poolRegistry.count();
   }
 
+  /// @inheritdoc IAegisDFF
+  function twapPeriod() external view override returns (uint32) {
+    return _twapPeriod;
+  }
+
+  /// @inheritdoc IAegisDFF
+  function auxTwapPeriod() external view override returns (uint32) {
+    return _auxTwapPeriod;
+  }
+
+  /// @inheritdoc IAegisDFF
+  function rebalanceTwapMaxTicks() external view override returns (uint24) {
+    return _rebalanceTwapMaxTicks;
+  }
+
+  /// @inheritdoc IAegisDFF
+  function redeemTwapMaxTicks() external view override returns (uint24) {
+    return _redeemTwapMaxTicks;
+  }
+
   // ---------- Admin ----------
 
   /// @inheritdoc IAegisDFF
@@ -217,6 +245,7 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
     IAegisEngine engine = aegisRouter_.AEGIS_ENGINE();
     if (address(engine) != address(0)) {
       AEGIS_ENGINE = engine;
+      engine.setOperator(address(aegisRouter_), true);
     }
   }
 
@@ -231,10 +260,16 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
   }
 
   /// @inheritdoc IAegisDFF
-  function setRebalanceTwapGuard(uint32 newTwapPeriod, uint24 newMaxTicks) external override onlyOwner {
+  function setTwapPeriods(uint32 newTwapPeriod, uint32 newAuxTwapPeriod) external override onlyOwner {
     if (newTwapPeriod > MAX_TWAP_PERIOD) revert InvalidTwapPeriod();
+    if (newAuxTwapPeriod > MAX_TWAP_PERIOD) revert InvalidTwapPeriod();
+    _twapPeriod = newTwapPeriod;
+    _auxTwapPeriod = newAuxTwapPeriod;
+  }
+
+  /// @inheritdoc IAegisDFF
+  function setRebalanceTwapMaxTicks(uint24 newMaxTicks) external override onlyOwner {
     if (newMaxTicks > MAX_TICK_DEVIATION) revert InvalidTickDeviation();
-    _rebalanceTwapPeriod = newTwapPeriod;
     _rebalanceTwapMaxTicks = newMaxTicks;
   }
 
@@ -256,16 +291,8 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
   }
 
   /// @inheritdoc IAegisDFF
-  function setRedeemTwapGuard(uint32 newTwapPeriod, uint32 newAuxTwapPeriod, uint24 newMaxTicks)
-    external
-    override
-    onlyOwner
-  {
-    if (newTwapPeriod > MAX_TWAP_PERIOD) revert InvalidTwapPeriod();
-    if (newAuxTwapPeriod > MAX_TWAP_PERIOD) revert InvalidTwapPeriod();
+  function setRedeemTwapMaxTicks(uint24 newMaxTicks) external override onlyOwner {
     if (newMaxTicks > MAX_TICK_DEVIATION) revert InvalidTickDeviation();
-    _redeemTwapPeriod = newTwapPeriod;
-    _redeemAuxTwapPeriod = newAuxTwapPeriod;
     _redeemTwapMaxTicks = newMaxTicks;
   }
 
@@ -287,6 +314,13 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
     (uint160 sqrtPriceX96,,,) = StateLibrary.getSlot0(POOL_MANAGER, pid);
     if (sqrtPriceX96 == 0) revert PoolNotInitialized();
 
+    if (!(currency0 == assetCurrency)) {
+      _clearRecentlyDeletedToken(currency0, true);
+    }
+    if (!(currency1 == assetCurrency)) {
+      _clearRecentlyDeletedToken(currency1, true);
+    }
+
     (pid, idx) = _poolRegistry.add(key, variant);
 
     emit PoolAdded(pid, idx, key);
@@ -294,13 +328,65 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
 
   /// @inheritdoc IAegisDFF
   function removePool(PoolId pid) external override onlyOwner {
+    AegisTypes.PoolData storage slot = _poolRegistry.getData(pid);
+    if (!slot.used) revert UnknownPool();
+
+    PoolKey memory key = slot.key;
+
     uint8 idx = _removePool(pid);
+
+    Currency assetCurrency = Currency.wrap(asset());
+    Currency token0 = key.currency0;
+    Currency token1 = key.currency1;
+
+    if (!(token0 == assetCurrency) && !_tokenUsedInPools(token0)) {
+      _addRecentlyDeletedToken(token0);
+    }
+    if (!(token1 == assetCurrency) && !_tokenUsedInPools(token1)) {
+      _addRecentlyDeletedToken(token1);
+    }
+
     emit PoolRemoved(pid, idx);
+  }
+
+  /// @inheritdoc IAegisDFF
+  function removeRecentlyDeletedToken(Currency token) external override onlyOwner {
+    if (!_clearRecentlyDeletedToken(token, true)) {
+      revert TokenNotRecentlyDeleted();
+    }
+  }
+
+  /// @inheritdoc IAegisDFF
+  function emergencyWithdraw(Currency token, uint256 amount, address to) external override onlyOwner nonReentrant {
+    if (to == address(0)) revert NullAddress();
+
+    Currency assetCurrency = Currency.wrap(asset());
+
+    if (token == assetCurrency || _tokenUsedInPools(token) || _isRecentlyDeletedToken(token)) {
+      revert TokenInUse();
+    }
+
+    token.transfer(to, amount);
+    emit EmergencyWithdrawal(token, amount, to);
   }
 
   /// @inheritdoc IAegisDFF
   function listActivePools() external view override returns (PoolId[] memory ids, PoolKey[] memory keys) {
     return _poolRegistry.listAll();
+  }
+
+  /// @inheritdoc IAegisDFF
+  function recentlyDeletedTokens() external view override returns (Currency[] memory tokens) {
+    uint256 length = _recentlyDeletedTokens.length;
+    tokens = new Currency[](length);
+    for (uint256 i = 0; i < length; ++i) {
+      tokens[i] = _recentlyDeletedTokens[i];
+    }
+  }
+
+  /// @inheritdoc IAegisDFF
+  function isRecentlyDeleted(Currency token) public view override returns (bool) {
+    return _isRecentlyDeletedToken(token);
   }
 
   /// @inheritdoc IAegisDFF
@@ -321,7 +407,9 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
     if (slot.baseId != 0 || slot.limitId != 0) revert ActivePositions();
 
     // Enforce TWAP guard to prevent seeding at manipulated prices
-    AegisDFFTwapGuard.enforceRebalanceTwapGuard(POOL_MANAGER, _rebalanceTwapPeriod, _rebalanceTwapMaxTicks, pid, slot);
+    AegisDFFTwapGuard.enforceRebalanceTwapGuard(
+      POOL_MANAGER, _twapPeriod, _auxTwapPeriod, _rebalanceTwapMaxTicks, pid, slot
+    );
 
     // Get current pool state
     (uint160 sqrtPriceX96, int24 tick,,) = StateLibrary.getSlot0(POOL_MANAGER, pid);
@@ -346,14 +434,13 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
       tickUpper = fullRangeUpper;
     } else {
       // AG is token1, position should be below current price
-      // End at 1 spacing below aligned tick
+      // End at aligned current tick
       tickLower = fullRangeLower;
-      tickUpper = AegisDFFPositionLib.alignTickToSpacing(tick, tickSpacing, false) - tickSpacing;
+      tickUpper = AegisDFFPositionLib.alignTickToSpacing(tick, tickSpacing, false);
     }
 
     // Calculate liquidity for one-sided position
-    uint128 liquidity =
-      AegisDFFPositionLib.getLiquidityForSingleSide(sqrtPriceX96, tickLower, tickUpper, agAmount, agIsToken0);
+    uint128 liquidity = AegisDFFPositionLib.getLiquidityForSingleSide(tickLower, tickUpper, agAmount, agIsToken0);
     if (liquidity == 0) revert ZeroLiquidity();
 
     // Mint position via PositionManager
@@ -438,8 +525,7 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
     int24 limitLower,
     int24 limitUpper,
     bool consumeAllAg
-  ) external override onlyOwner rebalanceCheck(pid) returns (uint128 baseLiquidity, uint128 limitLiquidity)
-  {
+  ) external override onlyOwner rebalanceCheck(pid) returns (uint128 baseLiquidity, uint128 limitLiquidity) {
     AegisTypes.PoolData storage slot = _poolRegistry.getData(pid);
 
     // Rebalance via library with custom range (0, 0 for limit = auto-calculate tail)
@@ -551,7 +637,7 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
 
     // Enforce TWAP guard on destination pool before redeployment
     AegisDFFTwapGuard.enforceRebalanceTwapGuard(
-      POOL_MANAGER, _rebalanceTwapPeriod, _rebalanceTwapMaxTicks, v2PoolId, v2Slot
+      POOL_MANAGER, _twapPeriod, _auxTwapPeriod, _rebalanceTwapMaxTicks, v2PoolId, v2Slot
     );
 
     // Rebalance V2 pool: pulls transferred V1 positions and redeploys to V2
@@ -601,6 +687,11 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
       AegisDFFPositionLib.pullPosition(POSITION_MANAGER, slot, slot.limitId);
       slot.limitId = 0;
     }
+
+    // Withdraw all engine shares if V2 pool
+    if (slot.variant == AegisTypes.HookVariant.V2) {
+      AegisDFFPositionLib.withdrawAllEngineShares(AEGIS_ROUTER, AEGIS_ENGINE, slot.key, pid);
+    }
   }
 
   // ---------- Redemption ----------
@@ -635,6 +726,9 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
     }
 
     _burn(ctx.owner, ctx.shares);
+
+    // Transfer recently deleted tokens proportionally with fee
+    _transferRecentlyDeletedTokens(receiver, shares, supply, netBps);
   }
 
   /// @inheritdoc IAegisDFF
@@ -656,7 +750,7 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
   {
     // Enforce TWAP guard to prevent price manipulation
     AegisDFFTwapGuard.enforceRedeemTwapGuard(
-      POOL_MANAGER, _poolRegistry, _redeemTwapPeriod, _redeemAuxTwapPeriod, _redeemTwapMaxTicks
+      POOL_MANAGER, _poolRegistry, _twapPeriod, _auxTwapPeriod, _redeemTwapMaxTicks
     );
 
     assets = _redeemToAg(shares, receiver, owner);
@@ -703,6 +797,9 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
     if (outputAmount > 0) {
       currency.transfer(ctx.receiver, outputAmount);
     }
+
+    // Transfer recently deleted tokens proportionally with 5% fee
+    _transferRecentlyDeletedTokens(receiver, shares, supply, netBps);
   }
 
   /// @inheritdoc IAegisDFF
@@ -723,7 +820,7 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
 
     // Enforce TWAP guard to prevent price manipulation
     AegisDFFTwapGuard.enforceRedeemTwapGuard(
-      POOL_MANAGER, _poolRegistry, _redeemTwapPeriod, _redeemAuxTwapPeriod, _redeemTwapMaxTicks
+      POOL_MANAGER, _poolRegistry, _twapPeriod, _auxTwapPeriod, _redeemTwapMaxTicks
     );
 
     // Calculate shares proportionally to total assets
@@ -773,27 +870,11 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
     }
 
     agToken.transfer(receiver, assets);
+
+    // Transfer recently deleted tokens proportionally (no fee for redeem to AG)
+    _transferRecentlyDeletedTokens(receiver, shares, supply, netBps);
+
     return assets;
-  }
-
-  function _dismantlePosition(IPositionManager pm, uint256 tokenId, uint128 liquidity, PoolKey memory key) private {
-    bytes memory empty;
-    bytes memory actions = new bytes(4);
-    bytes[] memory params = new bytes[](4);
-
-    actions[0] = bytes1(uint8(Actions.DECREASE_LIQUIDITY));
-    params[0] = abi.encode(tokenId, uint256(liquidity), uint128(0), uint128(0), empty);
-
-    actions[1] = bytes1(uint8(Actions.CLOSE_CURRENCY));
-    params[1] = abi.encode(key.currency0);
-
-    actions[2] = bytes1(uint8(Actions.CLOSE_CURRENCY));
-    params[2] = abi.encode(key.currency1);
-
-    actions[3] = bytes1(uint8(Actions.BURN_POSITION));
-    params[3] = abi.encode(tokenId, uint128(0), uint128(0), empty);
-
-    pm.modifyLiquidities(abi.encode(actions, params), block.timestamp);
   }
 
   function onERC721Received(address, address, uint256 tokenId, bytes calldata) external override returns (bytes4) {
@@ -806,6 +887,8 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
 
     return IERC721Receiver.onERC721Received.selector;
   }
+
+  receive() external payable { }
 
   function _buildRedeemContextV2(address receiver, address owner, uint256 shares, uint256 supply, uint256 netBps)
     internal
@@ -825,21 +908,97 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
     ctx.netBps = netBps;
   }
 
+  function _tokenUsedInPools(Currency currency) private view returns (bool) {
+    uint8 count = _poolRegistry.count();
+    for (uint8 i = 0; i < count; ++i) {
+      PoolId pid = _poolRegistry.getPoolId(i);
+      AegisTypes.PoolData storage slot = _poolRegistry.getData(pid);
+      if (!slot.used) continue;
+      if (slot.key.currency0 == currency || slot.key.currency1 == currency) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function _addRecentlyDeletedToken(Currency token) private {
+    if (token.isAddressZero() || _isRecentlyDeletedToken(token)) {
+      return;
+    }
+
+    _recentlyDeletedTokens.push(token);
+    emit RecentlyDeletedTokenAdded(token);
+  }
+
+  function _clearRecentlyDeletedToken(Currency token, bool emitEvent) private returns (bool removed) {
+    // Locate the token in the array; returns false if it is not currently marked as recently deleted.
+    (uint256 index, bool found) = _findRecentlyDeletedTokenIndex(token);
+    if (!found) {
+      return false;
+    }
+
+    uint256 lastIndex = _recentlyDeletedTokens.length - 1;
+
+    // If the token is not already the last element, move the last token into its slot
+    // order does not matter for this list.
+    if (index != lastIndex) {
+      Currency lastToken = _recentlyDeletedTokens[lastIndex];
+      _recentlyDeletedTokens[index] = lastToken;
+    }
+
+    // Remove the duplicated tail entry.
+    _recentlyDeletedTokens.pop();
+
+    // Emit the removal event only when requested (e.g., by owner actions).
+    if (emitEvent) {
+      emit RecentlyDeletedTokenRemoved(token);
+    }
+
+    return true;
+  }
+
+  function _isRecentlyDeletedToken(Currency token) private view returns (bool) {
+    (, bool found) = _findRecentlyDeletedTokenIndex(token);
+    return found;
+  }
+
+  function _findRecentlyDeletedTokenIndex(Currency token) private view returns (uint256 index, bool found) {
+    uint256 length = _recentlyDeletedTokens.length;
+    for (uint256 i = 0; i < length; ++i) {
+      if (_recentlyDeletedTokens[i] == token) {
+        return (i, true);
+      }
+    }
+    return (0, false);
+  }
+
   function _removePool(PoolId pid) private returns (uint8 idx) {
-    // Lookup and guard against unknown pool IDs
+    // V2 variants need to verify that the vault no longer owns engine shares
     AegisTypes.PoolData storage slot = _poolRegistry.getData(pid);
-    if (!slot.used) revert UnknownPool();
-
-    // Reject if either the base or limit position still exists
-    if (slot.baseId != 0 || slot.limitId != 0) revert ActivePositions();
-
-    // V2 variants also need to verify that the vault no longer owns engine shares.
     if (slot.variant == AegisTypes.HookVariant.V2) {
-      (uint256 shareBalance,) = AegisDFFAssetLib.v2ShareInfo(slot, pid, AEGIS_ENGINE);
+      (uint256 shareBalance,) = AegisDFFAssetLib.v2ShareInfo(pid, AEGIS_ENGINE);
       if (shareBalance != 0) revert ActivePositions();
     }
 
     // Remove via registry library
     idx = _poolRegistry.remove(pid);
+  }
+
+  function _transferRecentlyDeletedTokens(address receiver, uint256 shares, uint256 supply, uint256 netBps) private {
+    uint256 deletedCount = _recentlyDeletedTokens.length;
+    if (deletedCount == 0) return;
+
+    for (uint256 i = 0; i < deletedCount; ++i) {
+      Currency token = _recentlyDeletedTokens[i];
+      uint256 balance = token.balanceOfSelf();
+      if (balance == 0) continue;
+
+      uint256 proportionalAmount = Math.mulDiv(balance, shares, supply);
+      uint256 amountAfterFee = Math.mulDiv(proportionalAmount, netBps, MAX_BPS);
+
+      if (amountAfterFee > 0) {
+        token.transfer(receiver, amountAfterFee);
+      }
+    }
   }
 }

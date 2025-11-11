@@ -78,6 +78,15 @@ interface IAegisDFF {
   /// @notice Emitted when idle AG is redeemed proportionally for a user.
   event RedeemIdleShare(address indexed owner, address indexed receiver, uint256 sharesBurned, uint256 agAmount);
 
+  /// @notice Emitted when unrelated tokens are withdrawn from the vault.
+  event EmergencyWithdrawal(Currency indexed token, uint256 amount, address indexed to);
+
+  /// @notice Emitted when a token becomes claimable due to a pool removal.
+  event RecentlyDeletedTokenAdded(Currency indexed token);
+
+  /// @notice Emitted when a previously stranded token is cleared from the claimable list.
+  event RecentlyDeletedTokenRemoved(Currency indexed token);
+
   /// @notice Emitted when fees are collected from positions.
   event FeesCollected(PoolId indexed poolId, uint256 amountToken0, uint256 amountToken1);
 
@@ -166,14 +175,40 @@ interface IAegisDFF {
   /// @notice Returns arrays containing all active pool IDs and their corresponding `PoolKey`s.
   function listActivePools() external view returns (PoolId[] memory ids, PoolKey[] memory keys);
 
+  /// @notice Returns the list of stranded tokens from recently removed pools.
+  function recentlyDeletedTokens() external view returns (Currency[] memory tokens);
+
+  /// @notice Checks whether a token is currently marked as stranded from a recently removed pool.
+  function isRecentlyDeleted(Currency token) external view returns (bool);
+
+  /// @notice Returns the primary TWAP period used for both rebalancing and redemption operations.
+  function twapPeriod() external view returns (uint32);
+
+  /// @notice Returns the auxiliary TWAP period used for both rebalancing and redemption operations.
+  function auxTwapPeriod() external view returns (uint32);
+
+  /// @notice Returns the maximum tick deviation allowed for rebalancing operations.
+  function rebalanceTwapMaxTicks() external view returns (uint24);
+
+  /// @notice Returns the maximum tick deviation allowed for redemption operations.
+  function redeemTwapMaxTicks() external view returns (uint24);
+
   // -------------------------------------------------------------------------
   // Administration
   // -------------------------------------------------------------------------
 
-  /// @notice Configures the TWAP-based price validation guard for rebalancing (owner only).
-  /// @param newTwapPeriod Time window in seconds for the rebalancing TWAP (max 1200s).
+  /// @notice Configures the unified TWAP periods used for both rebalancing and redemption operations (owner only).
+  /// @param newTwapPeriod Primary time window in seconds for TWAP calculations (max 1200s).
+  /// @param newAuxTwapPeriod Auxiliary time window in seconds for TWAP calculations (max 1200s).
+  function setTwapPeriods(uint32 newTwapPeriod, uint32 newAuxTwapPeriod) external;
+
+  /// @notice Configures the maximum tick deviation allowed for rebalancing operations (owner only).
   /// @param newMaxTicks Maximum allowed tick deviation between spot and TWAP (max 200).
-  function setRebalanceTwapGuard(uint32 newTwapPeriod, uint24 newMaxTicks) external;
+  function setRebalanceTwapMaxTicks(uint24 newMaxTicks) external;
+
+  /// @notice Configures the maximum tick deviation allowed for redemption operations (owner only).
+  /// @param newMaxTicks Maximum allowed tick deviation between spot and TWAP (max 200).
+  function setRedeemTwapMaxTicks(uint24 newMaxTicks) external;
 
   /// @notice Grants comprehensive approvals for a token through Permit2 (owner only).
   /// @dev Approves the token to Permit2 (ERC20 approval), then approves PositionManager,
@@ -197,12 +232,6 @@ interface IAegisDFF {
   /// @param allowed Whether the hook should be whitelisted.
   function setV2Hook(IHooks hook, bool allowed) external;
 
-  /// @notice Configures the TWAP-based price validation guard for redeem and withdraw actions (owner only).
-  /// @param newTwapPeriod Primary TWAP window in seconds (max 1200s).
-  /// @param newAuxTwapPeriod Auxiliary TWAP window in seconds (max 1200s).
-  /// @param newMaxTicks Maximum allowed tick deviation for redemption (max 200).
-  function setRedeemTwapGuard(uint32 newTwapPeriod, uint32 newAuxTwapPeriod, uint24 newMaxTicks) external;
-
   /// @notice Registers a new Uniswap V4 pool for the vault to manage (owner only).
   /// @param key Fully specified `PoolKey` for the pool to add.
   /// @return pid Newly registered pool identifier.
@@ -212,6 +241,16 @@ interface IAegisDFF {
   /// @notice Removes a pool from vault management (owner only).
   /// @param pid Pool identifier to remove.
   function removePool(PoolId pid) external;
+
+  /// @notice Clears a stranded token from the recently deleted list (owner only).
+  /// @param token Token to clear so it can be withdrawn or re-used.
+  function removeRecentlyDeletedToken(Currency token) external;
+
+  /// @notice Rescues non-operational ERC20 tokens that are not referenced by any registered pool (owner only).
+  /// @param token ERC20 token to withdraw.
+  /// @param amount Amount of the token to transfer.
+  /// @param to Recipient address for the withdrawn tokens.
+  function emergencyWithdraw(Currency token, uint256 amount, address to) external;
 
   /// @notice Seeds a pool by minting a limit position from idle AG (owner only).
   /// @param pid Pool identifier to seed.
@@ -229,7 +268,9 @@ interface IAegisDFF {
   /// @param consumeAllAg If true, uses entire AG balance; if false, only uses tokens from pulled positions.
   /// @return baseLiquidity Liquidity deployed into the full-range position.
   /// @return limitLiquidity Liquidity deployed into the tail position.
-  function rebalanceFullRange(PoolId pid, bool consumeAllAg) external returns (uint128 baseLiquidity, uint128 limitLiquidity);
+  function rebalanceFullRange(PoolId pid, bool consumeAllAg)
+    external
+    returns (uint128 baseLiquidity, uint128 limitLiquidity);
 
   /// @notice Rebalances a pool to an arbitrary range with optional tail position (owner only).
   /// @param pid Pool identifier to rebalance.
@@ -250,6 +291,10 @@ interface IAegisDFF {
   ) external returns (uint128 baseLiquidity, uint128 limitLiquidity);
 
   /// @notice Collects accrued fees for the stored base and limit positions in a pool (owner only).
+  /// @dev When collecting fees from multiple pools, AG tokens from all pools are pooled together in the vault.
+  ///      During subsequent rebalancing, these pooled AG tokens may be allocated to any pool as needed,
+  ///      effectively transferring AG liquidity between pools. This allows for efficient capital reallocation
+  ///      but means that AG fees collected from one pool may be deployed into a different pool.
   /// @param pid Pool identifier from which to collect fees.
   /// @return amountToken0 Fees collected in token0.
   /// @return amountToken1 Fees collected in token1.

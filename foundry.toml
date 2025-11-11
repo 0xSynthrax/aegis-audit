@@ -20,7 +20,7 @@ bytecode_hash = "none"  # Must match hardhat.config.ts for cross-tool compatibil
 via_ir = true
 
 # Test settings
-test = "tests" # temp; change to "test/foundry"
+test = "test/foundry"
 
 # Script directory for deployment scripts
 script = "script"
@@ -33,7 +33,7 @@ gas_reports = ["*"]
 
 [profile.production]
 optimizer = true
-optimizer_runs = 100
+optimizer_runs = 1
 test = "tests" # NOTE: this isn't the actual directory to any tests, we just have this here to avoid the long compilation time of the test contracts
 viaIR = true # compile viaIR to get AE below 24kB size limit for prod
 
@@ -75,3 +75,5 @@ permit2 = { version = "main", git = "https://github.com/Uniswap/permit2.git", br
 "@uniswap/universal-router" = { version = "main", git = "https://github.com/Uniswap/universal-router.git", branch = "main" }
 "@uniswap/v2-core" = { version = "1.0.1", git = "https://github.com/Uniswap/v2-core.git", tag = "v1.0.1" }
 "@uniswap/v3-core" = { version = "1.0.0", git = "https://github.com/Uniswap/v3-core.git", tag = "v1.0.0" }
+"@ethereum-optimism/optimism" = { version = "develop", git = "https://github.com/ethereum-optimism/optimism.git", branch = "develop" }
+"@solady" = { version = "0.0.245", git = "https://github.com/Vectorized/solady.git", tag = "v0.0.245" }

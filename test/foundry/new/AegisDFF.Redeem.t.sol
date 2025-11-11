@@ -8,12 +8,10 @@ import { IERC20Metadata } from "@openzeppelin/contracts/token/ERC20/extensions/I
 import { Math } from "@openzeppelin/contracts/utils/math/Math.sol";
 
 import { PoolManager } from "@uniswap/v4-core/src/PoolManager.sol";
-import { IPoolManager } from "@uniswap/v4-core/src/interfaces/IPoolManager.sol";
 import { PoolKey } from "@uniswap/v4-core/src/types/PoolKey.sol";
 import { PoolId, PoolIdLibrary } from "@uniswap/v4-core/src/types/PoolId.sol";
 import { Currency, CurrencyLibrary } from "@uniswap/v4-core/src/types/Currency.sol";
 import { TickMath } from "@uniswap/v4-core/src/libraries/TickMath.sol";
-import { StateLibrary } from "@uniswap/v4-core/src/libraries/StateLibrary.sol";
 import { Hooks } from "@uniswap/v4-core/src/libraries/Hooks.sol";
 import { IHooks } from "@uniswap/v4-core/src/interfaces/IHooks.sol";
 import { SwapParams } from "@uniswap/v4-core/src/types/PoolOperation.sol";
@@ -22,15 +20,13 @@ import { LPFeeLibrary } from "@uniswap/v4-core/src/libraries/LPFeeLibrary.sol";
 
 import { IPositionManager } from "@uniswap/v4-periphery/src/interfaces/IPositionManager.sol";
 import { HookMiner } from "@uniswap/v4-periphery/src/utils/HookMiner.sol";
-import { LiquidityAmounts } from "aegis-dfm/libraries/LiquidityAmounts.sol";
-import { PositionInfo, PositionInfoLibrary } from "@uniswap/v4-periphery/src/libraries/PositionInfoLibrary.sol";
 
 import { UniversalRouter } from "@uniswap/universal-router/contracts/UniversalRouter.sol";
 import { RouterParameters } from "@uniswap/universal-router/contracts/types/RouterParameters.sol";
 import { IUniversalRouter } from "../../../contracts/interfaces/external/IUniversalRouter.sol";
 
 import { AegisDFF } from "../../../contracts/AegisDFF.sol";
-import { AegisTypes } from "../../../contracts/libraries/AegisTypes.sol";
+import { MAX_BPS, POSITIONS_FEE_BPS, OTHER_FEE_BPS } from "../../../contracts/libraries/Constants.sol";
 
 import { AegisEngine } from "@solo-labs/aegis-engine/contracts/AegisEngine.sol";
 import { VaultRegistry } from "@solo-labs/aegis-engine/contracts/VaultRegistry.sol";
@@ -40,17 +36,12 @@ import { LimitOrderManager } from "@solo-labs/aegis-engine/contracts/LimitOrderM
 import { VariableInterestRate } from "@solo-labs/aegis-engine/contracts/VariableInterestRate.sol";
 import { AegisHook } from "@solo-labs/aegis-engine/contracts/AegisHook.sol";
 import { AegisRouterV1 } from "@solo-labs/aegis-engine/contracts/AegisRouterV1.sol";
-import { IAegisRouterV1 } from "@solo-labs/aegis-engine/contracts/interfaces/IAegisRouterV1.sol";
-import { AegisRouterActions } from "@solo-labs/aegis-engine/contracts/libraries/router/AegisRouterActions.sol";
-
-import { MockERC20 } from "../../../vendor/solmate/src/test/utils/mocks/MockERC20.sol";
 
 import "forge-std/console2.sol";
 
 contract AegisDFFRedemptionFlowTest is Base_Test {
   using PoolIdLibrary for PoolKey;
   using CurrencyLibrary for Currency;
-  using PositionInfoLibrary for PositionInfo;
 
   AegisDFF internal vault;
   AegisEngine internal engine;
@@ -193,7 +184,6 @@ contract AegisDFFRedemptionFlowTest is Base_Test {
       block.timestamp + 1,
       manager,
       IPositionManager(address(lpm)),
-      router,
       IUniversalRouter(address(universalRouter))
     );
 
@@ -202,9 +192,11 @@ contract AegisDFFRedemptionFlowTest is Base_Test {
     vault.acceptOwnership();
 
     vm.prank(owner);
-    vault.setSpotHook(address(spot), true);
+    vault.setAegisRouter(router);
     vm.prank(owner);
-    vault.setEngineHook(address(engineHook), true);
+    vault.setV1Hook(IHooks(address(spot)), true);
+    vm.prank(owner);
+    vault.setV2Hook(IHooks(address(engineHook)), true);
 
     dfmKey = poolKey;
     vm.prank(owner);
@@ -224,8 +216,8 @@ contract AegisDFFRedemptionFlowTest is Base_Test {
     deal(agToken, address(vault), 5e24);
 
     vm.startPrank(owner);
-    vault.approvePermit2Token(agToken, type(uint160).max, type(uint48).max);
-    vault.approvePermit2Token(blueToken, type(uint160).max, type(uint48).max);
+    vault.approveToken(agToken);
+    vault.approveToken(blueToken);
     vm.stopPrank();
 
     deal(blueToken, user1, SWAP_AMOUNT * 4);
@@ -233,9 +225,11 @@ contract AegisDFFRedemptionFlowTest is Base_Test {
     IERC20(blueToken).approve(address(swapRouter), type(uint256).max);
 
     vm.prank(owner);
-    vault.setRebalanceTwapGuard(0, 0);
+    vault.setTwapPeriods(0, 0);
     vm.prank(owner);
-    vault.setRedeemTwapGuard(0, 0, 0);
+    vault.setRebalanceTwapMaxTicks(0);
+    vm.prank(owner);
+    vault.setRedeemTwapMaxTicks(0);
 
     uint256 initialShares = vault.balanceOf(address(this));
     vault.transfer(owner, initialShares);
@@ -298,7 +292,7 @@ contract AegisDFFRedemptionFlowTest is Base_Test {
     uint256 engineLimitDelta = beforeSnap.engineLimit - afterSnap.engineLimit;
     uint256 idleAgDelta = beforeSnap.idleAg - afterSnap.idleAg;
     uint256 ownerAgDelta = afterSnap.ownerAg - beforeSnap.ownerAg;
-    
+
     // Verify vault balances changed appropriately
     console2.log("Vault AG before", beforeSnap.idleAg);
     console2.log("Vault AG after", afterSnap.idleAg);
@@ -327,7 +321,7 @@ contract AegisDFFRedemptionFlowTest is Base_Test {
     assertGt(idleAgDelta, 0, "vault idle AG must decrease");
     assertEq(ownerAgDelta, assetsOut, "redeemed assets should be all AG");
     assertGt(ownerAgDelta, 0, "owner AG must increase");
-    
+
     // Verify vault isn't accumulating leftover tokens
     assertLe(afterSnap.idleBlue, beforeSnap.idleBlue + 1000, "vault blue balance should not increase significantly");
     assertEq(afterSnap.ownerBlue, beforeSnap.ownerBlue, "owner should not receive blue tokens");
@@ -361,7 +355,9 @@ contract AegisDFFRedemptionFlowTest is Base_Test {
 
     // Redeem proportionally (returns mix of tokens, not converted)
     vm.prank(owner);
-    (address[] memory tokens, uint256[] memory amounts) = vault.redeemFromPositions(sharesToRedeem, owner, owner);
+    uint256[] memory minAmounts = new uint256[](2);
+    (Currency[] memory tokens, uint256[] memory amounts) =
+      vault.redeemFromPositions(sharesToRedeem, owner, owner, minAmounts);
 
     // Post-state
     Snapshot memory afterSnap = _snapshotState(ids, owner);
@@ -412,21 +408,21 @@ contract AegisDFFRedemptionFlowTest is Base_Test {
     console2.log("Tokens returned", tokens.length);
     console2.log("Owner AG delta", ownerAgDelta);
     console2.log("Owner Blue delta", ownerBlueDelta);
-    
+
     // CRITICAL: Verify returned amounts match actual balance changes
     assertEq(tokens.length, 2, "Should return 2 tokens");
-    
+
     // Check first token (should be AG or Blue)
-    if (tokens[0] == agToken) {
+    if (tokens[0] == Currency.wrap(agToken)) {
       assertEq(amounts[0], ownerAgDelta, "Returned AG amount must match actual");
       console2.log("Token[0] AG amount matches:", amounts[0]);
     } else {
       assertEq(amounts[0], ownerBlueDelta, "Returned Blue amount must match actual");
       console2.log("Token[0] Blue amount matches:", amounts[0]);
     }
-    
+
     // Check second token
-    if (tokens[1] == blueToken) {
+    if (tokens[1] == Currency.wrap(blueToken)) {
       assertEq(amounts[1], ownerBlueDelta, "Returned Blue amount must match actual");
       console2.log("Token[1] Blue amount matches:", amounts[1]);
     } else {
@@ -438,8 +434,8 @@ contract AegisDFFRedemptionFlowTest is Base_Test {
     assertLe(afterSnap.idleBlue, beforeSnap.idleBlue + 1000, "vault blue balance should not increase significantly");
 
     // Verify proportions with 2.5% fee (97.5% payout)
-    uint256 maxBps = vault.MAX_BPS();
-    uint256 netBps = maxBps - vault.POSITIONS_FEE_BPS();
+    uint256 maxBps = MAX_BPS;
+    uint256 netBps = maxBps - POSITIONS_FEE_BPS;
 
     uint256 expectedBaseDelta = Math.mulDiv(beforeSnap.dfmBase, sharesToRedeem, totalSupplyBefore);
     expectedBaseDelta = Math.mulDiv(expectedBaseDelta, netBps, maxBps);
@@ -474,7 +470,7 @@ contract AegisDFFRedemptionFlowTest is Base_Test {
     Snapshot memory beforeSnap = _snapshotState(ids, owner);
 
     vm.prank(owner);
-    uint256 returnedAmount = vault.redeemToOther(sharesToRedeem, owner, owner, blueToken);
+    uint256 returnedAmount = vault.redeemToOther(sharesToRedeem, owner, owner, Currency.wrap(blueToken), 0);
 
     Snapshot memory afterSnap = _snapshotState(ids, owner);
     uint256 actualBlueReceived = afterSnap.ownerBlue - beforeSnap.ownerBlue;
@@ -501,7 +497,7 @@ contract AegisDFFRedemptionFlowTest is Base_Test {
     Snapshot memory beforeSnap = _snapshotState(ids, owner);
 
     vm.prank(owner);
-    uint256 outputAmount = vault.redeemToOther(sharesToRedeem, owner, owner, blueToken);
+    uint256 outputAmount = vault.redeemToOther(sharesToRedeem, owner, owner, Currency.wrap(blueToken), 0);
 
     Snapshot memory afterSnap = _snapshotState(ids, owner);
 
@@ -510,7 +506,7 @@ contract AegisDFFRedemptionFlowTest is Base_Test {
     uint256 limitDelta = beforeSnap.dfmLimit - afterSnap.dfmLimit;
     uint256 engineShareDelta = beforeSnap.engineShares - afterSnap.engineShares;
     uint256 engineLimitDelta = beforeSnap.engineLimit - afterSnap.engineLimit;
-    
+
     // Verify vault balances
     console2.log("Vault AG before", beforeSnap.idleAg);
     console2.log("Vault AG after", afterSnap.idleAg);
@@ -540,13 +536,13 @@ contract AegisDFFRedemptionFlowTest is Base_Test {
     assertGt(limitDelta, 0, "dfm limit should decrease");
     assertGt(engineShareDelta, 0, "engine shares should decrease");
     assertGt(engineLimitDelta, 0, "engine limit should decrease");
-    
+
     // Verify vault isn't accumulating AG tokens (converted everything to blue)
     assertLe(afterSnap.idleAg, beforeSnap.idleAg, "vault AG should decrease or stay same");
     assertLe(afterSnap.idleBlue, beforeSnap.idleBlue + 1000, "vault blue balance should not increase significantly");
 
-    uint256 maxBps = vault.MAX_BPS();
-    uint256 netBps = maxBps - vault.OTHER_FEE_BPS();
+    uint256 maxBps = MAX_BPS;
+    uint256 netBps = maxBps - OTHER_FEE_BPS;
 
     uint256 expectedBaseDelta = Math.mulDiv(beforeSnap.dfmBase, sharesToRedeem, totalSupplyBefore);
     expectedBaseDelta = Math.mulDiv(expectedBaseDelta, netBps, maxBps);
@@ -582,7 +578,7 @@ contract AegisDFFRedemptionFlowTest is Base_Test {
 
     // Test the overloaded function with minAmountOut
     uint256 minAmountOut = 1; // Very low, just to ensure it doesn't revert
-    
+
     vm.prank(owner);
     uint256 returnedAssets = vault.redeem(sharesToRedeem, owner, owner, minAmountOut);
 
@@ -647,11 +643,92 @@ contract AegisDFFRedemptionFlowTest is Base_Test {
     assertEq(returnedShares, actualSharesBurned, "Return value must match actual shares burned");
     assertGt(returnedShares, 0, "Should burn shares");
     assertGt(actualAgReceived, 0, "Owner should receive AG");
-    
+
     // Verify positions were withdrawn from
     assertLt(afterSnap.dfmBase, beforeSnap.dfmBase, "DFM base should decrease");
     assertLt(afterSnap.dfmLimit, beforeSnap.dfmLimit, "DFM limit should decrease");
     assertLt(afterSnap.engineShares, beforeSnap.engineShares, "Engine shares should decrease");
+  }
+
+  function testRedeemToNativeCurrencyAcrossHooks() public {
+    vm.warp(vault.REBALANCE_START() + 2);
+
+    Currency nativeCurrency = Currency.wrap(address(0));
+
+    PoolKey memory nativeV1Key = PoolKey({
+      currency0: nativeCurrency,
+      currency1: currency0,
+      fee: LPFeeLibrary.DYNAMIC_FEE_FLAG,
+      tickSpacing: 60,
+      hooks: IHooks(address(spot))
+    });
+    manager.initialize(nativeV1Key, SQRT_PRICE_1_1);
+    vm.prank(owner);
+    (PoolId nativeV1Pid,) = vault.addPool(nativeV1Key);
+    vm.prank(owner);
+    vault.seedPool(nativeV1Pid, SEED_AMOUNT);
+
+    PoolKey memory nativeV2Key = PoolKey({
+      currency0: nativeCurrency,
+      currency1: currency0,
+      fee: LPFeeLibrary.DYNAMIC_FEE_FLAG,
+      tickSpacing: 1,
+      hooks: IHooks(address(engineHook))
+    });
+    manager.initialize(nativeV2Key, SQRT_PRICE_1_1);
+    vm.prank(owner);
+    (PoolId nativeV2Pid,) = vault.addPool(nativeV2Key);
+    vm.prank(owner);
+    vault.seedPool(nativeV2Pid, SEED_AMOUNT);
+
+    _swapIntoNativePosition(nativeV1Key, SWAP_AMOUNT);
+    _swapIntoNativePosition(nativeV2Key, SWAP_AMOUNT);
+
+    vm.warp(block.timestamp + 5);
+    vm.roll(block.number + 1);
+
+    vm.deal(address(vault), address(vault).balance + 3e24);
+
+    vm.prank(owner);
+    vault.rebalanceFullRange(nativeV1Pid, false);
+    vm.prank(owner);
+    vault.rebalanceFullRange(nativeV2Pid, false);
+
+    // Verify native V1 pool holds an active full-range base position with liquidity
+    (uint256 nativeV1BaseId, uint256 nativeV1LimitId) = vault.getPoolPositions(nativeV1Pid);
+    assertGt(nativeV1BaseId, 0, "native V1 base position missing");
+    assertGt(lpm.getPositionLiquidity(nativeV1BaseId), 0, "native V1 base position lacks liquidity after rebalance");
+    // Optional limit should either be zero or hold liquidity if present
+    if (nativeV1LimitId != 0) {
+      assertGt(lpm.getPositionLiquidity(nativeV1LimitId), 0, "native V1 limit position lacks liquidity after rebalance");
+    }
+
+    // Verify native V2 pool minted engine shares and has an active tail position
+    (uint256 nativeV2BaseId, uint256 nativeV2LimitId) = vault.getPoolPositions(nativeV2Pid);
+    uint256 nativeV2ShareId = uint256(PoolId.unwrap(nativeV2Pid));
+    assertGt(engine.balanceOf(address(vault), nativeV2ShareId), 0, "native V2 engine shares missing after rebalance");
+    assertEq(nativeV2BaseId, 0, "native V2 base position should remain unused");
+    assertGt(nativeV2LimitId, 0, "native V2 tail position missing");
+    assertGt(lpm.getPositionLiquidity(nativeV2LimitId), 0, "native V2 tail position lacks liquidity after rebalance");
+
+    deal(agToken, address(vault), IERC20(agToken).balanceOf(address(vault)) + 2e24);
+
+    uint256 totalSupplyBefore = vault.totalSupply();
+    uint256 sharesToRedeem = totalSupplyBefore / 15;
+    if (sharesToRedeem == 0) sharesToRedeem = totalSupplyBefore;
+
+    uint256 ownerEthBefore = owner.balance;
+    uint256 vaultEthBefore = address(vault).balance;
+
+    vm.prank(owner);
+    uint256 nativeOut = vault.redeemToOther(sharesToRedeem, owner, owner, nativeCurrency, 0);
+
+    uint256 ownerEthAfter = owner.balance;
+    uint256 vaultEthAfter = address(vault).balance;
+
+    assertGt(nativeOut, 0, "should redeem native currency");
+    assertEq(ownerEthAfter - ownerEthBefore, nativeOut, "native amount mismatch");
+    assertLe(vaultEthAfter, vaultEthBefore, "vault native balance should not increase");
   }
 
   // -------------------------------------------------------------------------
@@ -673,17 +750,17 @@ contract AegisDFFRedemptionFlowTest is Base_Test {
     vm.roll(block.number + 1);
 
     vm.prank(owner);
-    vault.rebalanceFullRange(dfmPid);
+    vault.rebalanceFullRange(dfmPid, false);
     vm.prank(owner);
-    vault.rebalanceFullRange(enginePid);
+    vault.rebalanceFullRange(enginePid, false);
 
     deal(agToken, address(vault), IERC20(agToken).balanceOf(address(vault)) + 2e24);
   }
 
   function _positionIds() internal view returns (PositionIds memory ids) {
-    (AegisTypes.PositionInfo memory dfmBasePos, AegisTypes.PositionInfo memory dfmLimitPos) = vault.getPoolPositions(dfmPid);
-    (, AegisTypes.PositionInfo memory engineLimitPos) = vault.getPoolPositions(enginePid);
-    ids = PositionIds({ dfmBase: dfmBasePos.tokenId, dfmLimit: dfmLimitPos.tokenId, engineLimit: engineLimitPos.tokenId });
+    (uint256 dfmBaseId, uint256 dfmLimitId) = vault.getPoolPositions(dfmPid);
+    (, uint256 engineLimitId) = vault.getPoolPositions(enginePid);
+    ids = PositionIds({ dfmBase: dfmBaseId, dfmLimit: dfmLimitId, engineLimit: engineLimitId });
   }
 
   function _snapshotState(PositionIds memory ids, address account) internal view returns (Snapshot memory snap) {
@@ -700,9 +777,7 @@ contract AegisDFFRedemptionFlowTest is Base_Test {
   function _swapIntoDfmPosition(uint256 amount) internal {
     PoolSwapTest.TestSettings memory settings = PoolSwapTest.TestSettings({ takeClaims: false, settleUsingBurn: false });
     SwapParams memory params = SwapParams({
-      zeroForOne: false,
-      amountSpecified: -int256(amount),
-      sqrtPriceLimitX96: TickMath.MAX_SQRT_PRICE - 1
+      zeroForOne: false, amountSpecified: -int256(amount), sqrtPriceLimitX96: TickMath.MAX_SQRT_PRICE - 1
     });
     vm.prank(user1);
     swapRouter.swap(dfmKey, params, settings, bytes(""));
@@ -711,12 +786,20 @@ contract AegisDFFRedemptionFlowTest is Base_Test {
   function _swapIntoEnginePosition(uint256 amount) internal {
     PoolSwapTest.TestSettings memory settings = PoolSwapTest.TestSettings({ takeClaims: false, settleUsingBurn: false });
     SwapParams memory params = SwapParams({
-      zeroForOne: false,
-      amountSpecified: -int256(amount),
-      sqrtPriceLimitX96: TickMath.MAX_SQRT_PRICE - 1
+      zeroForOne: false, amountSpecified: -int256(amount), sqrtPriceLimitX96: TickMath.MAX_SQRT_PRICE - 1
     });
     vm.prank(user1);
     swapRouter.swap(engineKey, params, settings, bytes(""));
+  }
+
+  function _swapIntoNativePosition(PoolKey memory key, uint256 amount) internal {
+    PoolSwapTest.TestSettings memory settings = PoolSwapTest.TestSettings({ takeClaims: false, settleUsingBurn: false });
+    SwapParams memory params = SwapParams({
+      zeroForOne: true, amountSpecified: -int256(amount), sqrtPriceLimitX96: TickMath.MIN_SQRT_PRICE + 1
+    });
+    vm.deal(user1, amount);
+    vm.prank(user1);
+    swapRouter.swap{ value: amount }(key, params, settings, bytes(""));
   }
 
   function _engineShareId() internal view returns (uint256) {
@@ -724,12 +807,12 @@ contract AegisDFFRedemptionFlowTest is Base_Test {
   }
 
   function _assertPreconditions() internal view {
-    (AegisTypes.PositionInfo memory dfmBasePos, AegisTypes.PositionInfo memory dfmLimitPos) = vault.getPoolPositions(dfmPid);
-    require(dfmBasePos.tokenId != 0, "DFM base missing");
-    require(dfmLimitPos.tokenId != 0, "DFM limit missing");
+    (uint256 dfmBaseId, uint256 dfmLimitId) = vault.getPoolPositions(dfmPid);
+    require(dfmBaseId != 0, "DFM base missing");
+    require(dfmLimitId != 0, "DFM limit missing");
 
-    (AegisTypes.PositionInfo memory engineBasePos, AegisTypes.PositionInfo memory engineLimitPos) = vault.getPoolPositions(enginePid);
-    require(engineLimitPos.tokenId != 0, "Engine tail missing");
+    (, uint256 engineLimitId) = vault.getPoolPositions(enginePid);
+    require(engineLimitId != 0, "Engine tail missing");
 
     uint256 engineShares = engine.balanceOf(address(vault), _engineShareId());
     require(engineShares > 0, "Engine shares missing");
@@ -750,7 +833,7 @@ contract AegisDFFRedemptionFlowTest is Base_Test {
     uint256 idleAgBefore,
     uint256 idleAgAfter,
     uint256 ownerDelta
-  ) internal {
+  ) internal pure {
     console2.log(string.concat("\n--- ", label, " ---"));
     console2.log("DFM base before", baseBefore);
     console2.log("DFM base after", baseAfter);

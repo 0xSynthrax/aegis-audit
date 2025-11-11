@@ -1,226 +1,315 @@
-# Hardhat + Foundry Hybrid Template [![Github Actions][gha-badge]][gha] [![Hardhat][hardhat-badge]][hardhat] [![Foundry][foundry-badge]][foundry] [![License: MIT][license-badge]][license]
+# AEGIS DFF
 
-[gha]: https://github.com/paulrberg/hardhat-template/actions
-[gha-badge]: https://github.com/paulrberg/hardhat-template/actions/workflows/ci.yml/badge.svg
-[hardhat]: https://hardhat.org/
-[hardhat-badge]: https://img.shields.io/badge/Built%20with-Hardhat-FFDB1C.svg
+[![License: MIT][license-badge]][license] [![Foundry][foundry-badge]][foundry]
+
 [foundry]: https://getfoundry.sh/
 [foundry-badge]: https://img.shields.io/badge/Built%20with-Foundry-FFFBF0.svg
 [license]: https://opensource.org/licenses/MIT
 [license-badge]: https://img.shields.io/badge/License-MIT-blue.svg
 
-A hybrid template combining the best of **Hardhat** and **Foundry** for developing Solidity smart contracts, with modern
-tooling and sensible defaults.
+An ERC4626 vault that manages Uniswap V4 liquidity positions for the AG governance token, paired with bluechip assets, using Aegis dynamic fee hooks.
 
-## ✨ Features
+## 📋 Overview
 
-### 🔧 **Dual Toolchain Support**
+**AEGIS DFF** is a sophisticated vault system designed to custody AG token liquidity across multiple Uniswap V4 pools with Aegis hooks. The system consists of two main contracts:
 
-- **[Hardhat](https://hardhat.org/)**: TypeScript integration, deployment scripts, verification
-- **[Foundry](https://getfoundry.sh/)**: Fast compilation, comprehensive testing, gas optimization
+- **AegisDFF**: ERC4626-compliant vault managing Uniswap V4 LP positions as NFTs
+- **AegisShares**: Time-vested distribution mechanism for vault shares to Aegis LPs
 
-### 📦 **Modern Dependency Management**
+### Key Features
 
-- **[Soldeer](https://soldeer.xyz/)**: Native Solidity package manager for contract dependencies
-- **OpenZeppelin Contracts**: Installed via Soldeer for secure, tested contract implementations
+- ✅ **ERC4626 Vault**: Standard-compliant vault with custom redemption mechanisms
+- 🔒 **Position Management**: Custody and management of Uniswap V4 PositionManager NFTs
+- 🔄 **Dynamic Rebalancing**: Full-range and custom-range position rebalancing
+- 🛡️ **TWAP Protection**: Dual TWAP oracle guards against price manipulation
+- 🎯 **Flexible Redemption**: Redeem to AG token, other paired tokens, or proportional mix
+- 🔀 **V1→V2 Migration**: Seamless migration from Aegis V1 to V2 hooks(including Aegis Engine)
+- ⏰ **Time-vested Distribution**: Gradual unlock mechanism with forfeiture penalties
 
-### 🧪 **Comprehensive Testing**
+## 🏗️ Architecture
 
-- **Hardhat Tests**: TypeScript-based tests with ethers.js integration
-- **Foundry Tests**: High-performance Solidity tests with fuzz testing and gas benchmarking
+### Core Contracts
 
-### 🚀 **Deployment Options**
+```
+contracts/
+├── AegisDFF.sol              # Main ERC4626 vault contract
+├── AegisShares.sol           # Vesting distribution contract
+├── AegisToken.sol            # AG governance token
+└── libraries/
+    ├── AegisDFFAssetLib.sol     # Asset valuation logic
+    ├── AegisDFFPositionLib.sol  # Position management & rebalancing
+    ├── AegisDFFRedeemLib.sol    # Redemption calculations
+    ├── AegisDFFTwapGuard.sol    # TWAP oracle protection
+    ├── PoolRegistry.sol         # Pool tracking registry
+    ├── AegisTypes.sol           # Shared type definitions
+    └── Constants.sol            # System constants
+```
 
-- **Hardhat Deploy**: Feature-rich deployment system with migrations
-- **Foundry Scripts**: Secure deployment with Cast wallet integration
+### Dependencies
 
-### 🛠️ **Developer Experience**
+- **Uniswap V4**: Core pool manager and position manager (NFT-based LP)
+- **Aegis Hooks V1/V2**: Dynamic fee hooks for optimal fee adjustment
+- **Permit2**: Gasless approvals for improved UX
+- **OpenZeppelin**: Standard implementations (ERC20, ERC4626, Ownable2Step)
 
-- **ESLint v9**: Modern flat config with TypeScript support
-- **Forge Formatting**: Consistent Solidity code style
-- **Cross-tool Compatibility**: Bytecode alignment for seamless verification
-- **TypeChain**: Generate TypeScript bindings from Foundry artifacts
-
-## 🚀 Quick Start
+## 🚀 Getting Started
 
 ### Prerequisites
 
-- [Bun](https://bun.sh/) (recommended) or Node.js 18+
-- [Foundry](https://getfoundry.sh/) - Install with: `curl -L https://foundry.paradigm.xyz | bash`
+- [Foundry](https://getfoundry.sh/) - Install with: `curl -L https://foundry.paradigm.xyz | bash && foundryup`
+- [Bun](https://bun.sh/) or Node.js 18+ (optional, for Hardhat tooling)
 
 ### Installation
 
-1. **Use this template**
+```bash
+# Clone the repository
+git clone <your-repo-url>
+cd AEGIS_DFF
 
-   ```bash
-   # Click "Use this template" button above or clone directly
-   git clone <your-repo-url>
-   cd <your-repo-name>
-   ```
+# Install dependencies
+forge install
 
-2. **Install dependencies**
+# Install npm packages (optional, for additional tooling)
+bun install
+```
 
-   ```bash
-   bun install  # or npm install
-   ```
+### Configuration
 
-3. **Set up configuration**
-   ```bash
-   bunx hardhat vars setup
-   # Set required variables: INFURA_API_KEY, MNEMONIC or DEPLOYER_PRIVATE_KEY
-   ```
+The project uses Soldeer for dependency management. Dependencies are configured in `foundry.toml`:
 
-## 📖 Usage
+```toml
+[dependencies]
+forge-std = "1.10.0"
+"@openzeppelin-contracts" = "5.3.0"
+v4-core = { version = "main", git = "https://github.com/Uniswap/v4-core.git" }
+v4-periphery = { version = "main", git = "https://github.com/Uniswap/v4-periphery.git" }
+# ... additional dependencies
+```
 
-### Compilation
+## 🧪 Testing
+
+### Run All Tests
 
 ```bash
-# Compile with Foundry (recommended - faster)
+# Run all tests
+forge test
+
+# Run with gas reporting
+forge test --gas-report
+```
+
+## 🔨 Building
+
+### Compile Contracts
+
+```bash
+# Standard compilation
 forge build
 
-# Compile with Hardhat (includes TypeChain generation)
-bun run compile
+# Build with optimization (production profile)
+forge build --profile production
+
+# Clean and rebuild
+forge clean && forge build
 ```
 
-### Testing
+## 📖 Documentation
+
+### Generate Documentation
 
 ```bash
-# Run Foundry tests (with fuzz testing)
-bun run test:foundry
+# Generate documentation from NatSpec comments
+forge doc
 
-# Run Hardhat tests (TypeScript)
-bun run test:hardhat
+# Serve documentation locally
+forge doc --serve --port 3000
 ```
 
-### Deployment
+### View Documentation
 
-#### Foundry Deployment (Recommended for Production)
+Documentation will be generated in the `docs/` directory and can be viewed at `http://localhost:3000`.
 
-```bash
-# Deploy using Cast wallets (secure)
-NETWORK=sepolia SENDER=0x... ACCOUNT=my-wallet bun run deploy:foundry
+## 🎯 Key Functions
+
+### AegisDFF Vault
+
+#### Owner Functions (Timelock + Multisig)
+
+```solidity
+// Pool Management
+function addPool(PoolKey calldata key, HookVariant variant) external onlyOwner
+function removePool(PoolId pid) external onlyOwner
+
+// Position Seeding
+function seedPool(PoolId pid, uint256 agAmount) external onlyOwner returns (uint256 tokenId)
+function seedPoolFromPosition(PoolId pid, uint256 tokenId) external onlyOwner
+
+// Rebalancing
+function rebalanceFullRange(PoolId pid, bool dismantle) external onlyOwner returns (uint128 baseLiq, uint128 limitLiq)
+function rebalanceArbitraryRange(PoolId pid, int24 baseLower, int24 baseUpper, ...) external onlyOwner
+
+// Migration
+function migratePoolFromV1ToV2(PoolId v1PoolId, PoolKey calldata v2PoolKey, ...) external onlyOwner
+
+// Configuration
+function setTwapConfig(uint32 period, uint32 auxPeriod, ...) external onlyOwner
+function setFeeConfig(uint16 positionsFee, uint16 otherFee) external onlyOwner
 ```
 
-#### Hardhat Deployment
+#### User Functions
 
-```bash
-# Deploy using Hardhat Deploy
-bun run deploy:hardhat --network sepolia
+```solidity
+// Redemption (deposit/mint disabled)
+function redeem(uint256 shares, address receiver, address owner, uint256 minAmountOut) external returns (uint256 assets)
+function redeemToOther(uint256 shares, address receiver, address owner, Currency otherCurrency, uint256 minAmountOut) external returns (uint256 otherAmount)
+function redeemProportional(uint256 shares, address receiver, address owner, ...) external returns (ProportionalOutput memory)
+
+// View Functions
+function totalAssets() external view returns (uint256)
+function previewRedeem(uint256 shares) external view returns (uint256 assets)
+function getPoolPositions(PoolId pid) external view returns (uint256 baseId, uint256 limitId)
 ```
 
-### Verification
+### AegisShares Distribution
 
-```bash
-# Verify deployed contracts (works with both deployment methods)
-bun run task:verify
+```solidity
+// User Functions
+function claimAegisDff(uint256 amountShares, address to) external returns (uint256 amountAegisDff)
+
+// View Functions
+function aegisDffForShares(uint256 amountAegisShares) external view returns (uint256 amountAegisDff)
+function redeemablePercent() external view returns (uint256 p18) // 1e18 = 100%
+function userBalances(address user) external view returns (uint256 sharesBalance, uint256 claimable, uint256 uponCompletion)
+function complete() external view returns (bool)
+
+// Owner Functions (Emergency only)
+function emergencyWithdraw(IERC20 token, uint256 amount, address to) external onlyOwner
 ```
 
-### Linting & Formatting
+## 🔐 Security Features
 
-```bash
-# Lint everything
-bun run lint
+### Access Control
+- **Ownable2Step**: Two-step ownership transfer prevents accidental transfers
+- **Timelock**: All owner functions go through timelock for transparency
+- **Multisig**: High-threshold Safe multisig controls timelock
 
-# Format code
-bun run format:write
-```
+### Protection Mechanisms
+- **Reentrancy Guards**: `nonReentrant` modifier on state-changing functions
+- **TWAP Oracle Protection**: Dual-period TWAP guards prevent price manipulation
+- **Slippage Protection**: `minAmountOut` parameters on all redemptions
+- **Position Validation**: Strict checks on NFT transfers and liquidity bounds
 
-## 🏗️ Project Structure
-
-```text
-├── contracts/          # Solidity contracts
-├── script/             # Foundry deployment scripts
-├── test/
-│   ├── foundry/        # Foundry tests (.sol)
-│   └── lock/           # Hardhat tests (.ts)
-├── deploy/             # Hardhat deployment scripts
-├── tasks/              # Hardhat tasks
-├── config/             # Network and chain configurations
-├── foundry.toml        # Foundry configuration
-├── hardhat.config.ts   # Hardhat configuration
-└── eslint.config.js    # ESLint v9 configuration
-```
-
-## 🔧 Available Scripts
-
-### Testing
-
-- `bun run test:foundry` - Run Foundry tests
-- `bun run test:hardhat` - Run Hardhat tests
-
-### Deployment
-
-- `bun run deploy:foundry` - Deploy with Foundry
-- `bun run deploy:hardhat` - Deploy with Hardhat
-
-### Development
-
-- `bun run compile` - Compile contracts
-- `bun run lint` - Lint all code
-- `bun run format:write` - Format all code
-- `bun run clean` - Clean build artifacts
-
-### Documentation
-
-- `forge doc` - Generate documentation from NatSpec
-- [Statement of Intended Behavior](docs/INTENDED_BEHAVIOR.md) - Scope focus for audits and reviews
+### Emergency Features
+- **Emergency Withdraw** (AegisShares): Owner can recover non-DFF tokens immediately, DFF after vesting + 6 months
+- **Pause Mechanism**: Owner can disable rebalancing via `REBALANCE_START` timestamp
 
 ## ⚙️ Configuration
 
-### Cross-tool Compatibility
+### Compile-time Constants
 
-The template ensures bytecode compatibility between Foundry and Hardhat:
+```solidity
+// Fee configuration (in basis points, 10000 = 100%)
+uint16 POSITIONS_FEE_BPS = 50;    // 0.5% fee on redeem-to-AG
+uint16 OTHER_FEE_BPS = 100;       // 1.0% fee on redeem-to-other
 
-- `foundry.toml`: `bytecode_hash = "none"`
-- `hardhat.config.ts`: `bytecodeHash: "none"`
+// TWAP limits
+uint32 MAX_TWAP_PERIOD = 600;     // Max 10 minutes
+uint24 MAX_TICK_DEVIATION = 1000; // Max tick deviation allowed
+```
 
-This allows Hardhat to verify contracts deployed with Foundry seamlessly.
+### Runtime Configuration (Owner-settable)
 
-### Network Configuration
+```solidity
+// TWAP Guard
+_twapPeriod = 60;                  // Primary TWAP: 1 minute
+_auxTwapPeriod = 300;              // Auxiliary TWAP: 5 minutes
+_rebalanceTwapMaxTicks = 10;       // Rebalance strict: ±10 ticks
+_redeemTwapMaxTicks = 100;         // Redeem lenient: ±100 ticks
+```
 
-Networks are configured in `config/networks.ts` with support for:
+## 🧩 Integration Example
 
-- Mainnet, Polygon, Arbitrum, Optimism
-- Testnets (Sepolia, etc.)
-- Local development (Anvil, Ganache)
+### For LPs Claiming AegisShares
 
-## 📚 Key Dependencies
+```solidity
+// 1. Check your claimable amount
+(uint256 balance, uint256 claimable, uint256 fullAmount) = aegisShares.userBalances(msg.sender);
 
-### Smart Contract Development
+// 2. Claim your DFF shares (early claim = forfeit unvested)
+uint256 dffAmount = aegisShares.claimAegisDff(balance, msg.sender);
 
-- **OpenZeppelin Contracts** (via Soldeer)
-- **Forge Standard Library** (via Soldeer)
+// 3. Redeem DFF for AG tokens
+uint256 agReceived = aegisDFF.redeem(dffAmount, msg.sender, msg.sender, minAmountOut);
+```
 
-### Development Tools
+### For Integrators Reading Vault State
 
-- **Hardhat** - Ethereum development environment
-- **Foundry** - Rust-based toolkit
-- **TypeChain** - TypeScript bindings
-- **ESLint v9** - Code linting
-- **Solhint** - Solidity linting
+```solidity
+// Get total vault value
+uint256 totalValue = aegisDFF.totalAssets();
 
-## 🎯 Why This Template?
+// Preview redemption amount
+uint256 expectedAG = aegisDFF.previewRedeem(shareAmount);
 
-### 🏃‍♂️ **Best of Both Worlds**
+// Get pool positions
+(uint256 baseId, uint256 limitId) = aegisDFF.getPoolPositions(poolId);
+```
 
-- **Foundry**: Lightning-fast compilation and testing
-- **Hardhat**: Rich TypeScript ecosystem and tooling
+## 📝 Development Scripts
 
-### 🔒 **Security First**
+### Format Code
 
-- OpenZeppelin contracts via native package manager
-- Secure deployment with Cast wallet integration
-- Comprehensive test coverage
+```bash
+# Format all Solidity files
+forge fmt
 
-### 🚀 **Developer Experience**
+# Check formatting without modifying
+forge fmt --check
+```
 
-- Modern tooling (ESLint v9, Soldeer, TypeScript 5.9)
-- Cross-compatible bytecode for seamless workflows
-- Extensive documentation and examples
+### Linting
 
-## 🤝 Contributing
+```bash
+# Lint Solidity (if solhint configured)
+bun run lint:sol
 
-Contributions are welcome! Please feel free to submit a Pull Request.
+# Lint TypeScript
+bun run lint:ts
+```
+
+### Clean Build Artifacts
+
+```bash
+# Clean all build artifacts
+forge clean
+
+# Clean specific directories
+rm -rf out cache_forge
+```
+
+## 🌐 Deployment
+
+Deployment scripts should be created in `script/` directory (currently not present). Example structure:
+
+```bash
+# Create deployment script
+mkdir -p script
+
+# Deploy to testnet
+forge script script/Deploy.s.sol:DeployAegisDFF \
+  --rpc-url sepolia \
+  --private-key $PRIVATE_KEY \
+  --broadcast \
+  --verify
+
+# Deploy to mainnet (use hardware wallet)
+forge script script/Deploy.s.sol:DeployAegisDFF \
+  --rpc-url mainnet \
+  --ledger \
+  --sender $DEPLOYER_ADDRESS \
+  --broadcast \
+  --verify
+```
 
 ## 📄 License
 
