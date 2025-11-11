@@ -222,7 +222,7 @@ contract AegisDFFDismantlePositionsTest is Base_Test {
   /// @notice Test dismantling positions on DFM and Engine pools after seeding, swapping, and rebalancing
   function test_dismantlePositions_afterRebalance() public {
     console.log("\n=== Test: Dismantle Positions After Rebalance ===");
-    
+
     vm.warp(vault.REBALANCE_START() + 2);
 
     // === Seed both pools ===
@@ -254,10 +254,8 @@ contract AegisDFFDismantlePositionsTest is Base_Test {
 
     // === Verify positions exist before dismantling ===
     console.log("\n--- Step 4: Verifying Positions Exist ---");
-    (uint256 dfmBaseId, uint256 dfmLimitId) = 
-      vault.getPoolPositions(dfmPid);
-    (uint256 engineBaseId, uint256 engineLimitId) = 
-      vault.getPoolPositions(enginePid);
+    (uint256 dfmBaseId, uint256 dfmLimitId) = vault.getPoolPositions(dfmPid);
+    (uint256 engineBaseId, uint256 engineLimitId) = vault.getPoolPositions(enginePid);
 
     assertGt(dfmBaseId, 0, "DFM base position should exist");
     assertGt(dfmLimitId, 0, "DFM limit position should exist");
@@ -282,9 +280,8 @@ contract AegisDFFDismantlePositionsTest is Base_Test {
     vault.dismantlePositions(dfmPid);
 
     // === Verify DFM positions are cleared ===
-    (uint256 dfmBaseIdAfter, uint256 dfmLimitIdAfter) = 
-      vault.getPoolPositions(dfmPid);
-    
+    (uint256 dfmBaseIdAfter, uint256 dfmLimitIdAfter) = vault.getPoolPositions(dfmPid);
+
     assertEq(dfmBaseIdAfter, 0, "DFM base position should be cleared");
     assertEq(dfmLimitIdAfter, 0, "DFM limit position should be cleared");
     console.log("DFM base tokenId after:", dfmBaseIdAfter);
@@ -315,9 +312,8 @@ contract AegisDFFDismantlePositionsTest is Base_Test {
     vault.dismantlePositions(enginePid);
 
     // === Verify Engine positions are cleared ===
-    (uint256 engineBaseIdAfter, uint256 engineLimitIdAfter) = 
-      vault.getPoolPositions(enginePid);
-    
+    (uint256 engineBaseIdAfter, uint256 engineLimitIdAfter) = vault.getPoolPositions(enginePid);
+
     assertEq(engineBaseIdAfter, 0, "Engine base should remain 0");
     assertEq(engineLimitIdAfter, 0, "Engine limit position should be cleared");
     console.log("Engine limit tokenId after:", engineLimitIdAfter);
@@ -347,53 +343,51 @@ contract AegisDFFDismantlePositionsTest is Base_Test {
   /// @notice Test that dismantling non-existent positions doesn't fail
   function test_dismantlePositions_noPositions() public {
     console.log("\n=== Test: Dismantle With No Positions ===");
-    
+
     // Try to dismantle before any positions exist (only pool is added)
     vm.prank(owner);
     vault.dismantlePositions(dfmPid);
-    
+
     // Should succeed without reverting
-    (uint256 baseId, uint256 limitId) = 
-      vault.getPoolPositions(dfmPid);
-    
+    (uint256 baseId, uint256 limitId) = vault.getPoolPositions(dfmPid);
+
     assertEq(baseId, 0, "Base position should be 0");
     assertEq(limitId, 0, "Limit position should be 0");
-    
+
     console.log("[SUCCESS] Dismantling empty positions succeeds gracefully");
   }
 
   /// @notice Test that only owner can dismantle positions
   function test_dismantlePositions_onlyOwner() public {
     console.log("\n=== Test: Only Owner Can Dismantle ===");
-    
+
     // Try to dismantle as non-owner
     vm.prank(user1);
     vm.expectRevert(); // OwnableUnauthorizedAccount
     vault.dismantlePositions(dfmPid);
-    
+
     console.log("[SUCCESS] Non-owner correctly rejected");
   }
 
   /// @notice Test dismantling only base position (if limit doesn't exist)
   function test_dismantlePositions_onlyBasePosition() public {
     console.log("\n=== Test: Dismantle Only Base Position ===");
-    
+
     vm.warp(vault.REBALANCE_START() + 2);
 
     // Seed and rebalance DFM
     vm.prank(owner);
     vault.seedPool(dfmPid, SEED_AMOUNT);
-    
+
     _swapIntoDfmPosition(SWAP_AMOUNT);
     vm.warp(block.timestamp + 5);
-    
+
     vm.prank(owner);
     vault.rebalanceFullRange(dfmPid, false);
 
     // Manually clear the limit position to simulate scenario
-    (uint256 baseId,) = 
-      vault.getPoolPositions(dfmPid);
-    
+    (uint256 baseId,) = vault.getPoolPositions(dfmPid);
+
     assertGt(baseId, 0, "Should have base position");
 
     // Dismantle
@@ -404,10 +398,10 @@ contract AegisDFFDismantlePositionsTest is Base_Test {
     // Verify
     (uint256 baseIdAfter,) = vault.getPoolPositions(dfmPid);
     assertEq(baseIdAfter, 0, "Base position should be cleared");
-    
+
     uint256 vaultAgAfter = IERC20(agToken).balanceOf(address(vault));
     assertGt(vaultAgAfter, vaultAgBefore, "Should recover tokens");
-    
+
     console.log("AG recovered:", vaultAgAfter - vaultAgBefore);
     console.log("[SUCCESS] Base-only position dismantled");
   }
@@ -415,9 +409,7 @@ contract AegisDFFDismantlePositionsTest is Base_Test {
   function _swapIntoDfmPosition(uint256 amount) internal {
     PoolSwapTest.TestSettings memory settings = PoolSwapTest.TestSettings({ takeClaims: false, settleUsingBurn: false });
     SwapParams memory params = SwapParams({
-      zeroForOne: false,
-      amountSpecified: -int256(amount),
-      sqrtPriceLimitX96: TickMath.MAX_SQRT_PRICE - 1
+      zeroForOne: false, amountSpecified: -int256(amount), sqrtPriceLimitX96: TickMath.MAX_SQRT_PRICE - 1
     });
     vm.prank(user1);
     swapRouter.swap(poolKey, params, settings, bytes(""));
@@ -426,9 +418,7 @@ contract AegisDFFDismantlePositionsTest is Base_Test {
   function _swapIntoEnginePosition(uint256 amount) internal {
     PoolSwapTest.TestSettings memory settings = PoolSwapTest.TestSettings({ takeClaims: false, settleUsingBurn: false });
     SwapParams memory params = SwapParams({
-      zeroForOne: false,
-      amountSpecified: -int256(amount),
-      sqrtPriceLimitX96: TickMath.MAX_SQRT_PRICE - 1
+      zeroForOne: false, amountSpecified: -int256(amount), sqrtPriceLimitX96: TickMath.MAX_SQRT_PRICE - 1
     });
     vm.prank(user1);
     swapRouter.swap(engineKey, params, settings, bytes(""));

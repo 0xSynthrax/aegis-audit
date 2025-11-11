@@ -292,7 +292,7 @@ contract AegisDFFRedemptionFlowTest is Base_Test {
     uint256 engineLimitDelta = beforeSnap.engineLimit - afterSnap.engineLimit;
     uint256 idleAgDelta = beforeSnap.idleAg - afterSnap.idleAg;
     uint256 ownerAgDelta = afterSnap.ownerAg - beforeSnap.ownerAg;
-    
+
     // Verify vault balances changed appropriately
     console2.log("Vault AG before", beforeSnap.idleAg);
     console2.log("Vault AG after", afterSnap.idleAg);
@@ -321,7 +321,7 @@ contract AegisDFFRedemptionFlowTest is Base_Test {
     assertGt(idleAgDelta, 0, "vault idle AG must decrease");
     assertEq(ownerAgDelta, assetsOut, "redeemed assets should be all AG");
     assertGt(ownerAgDelta, 0, "owner AG must increase");
-    
+
     // Verify vault isn't accumulating leftover tokens
     assertLe(afterSnap.idleBlue, beforeSnap.idleBlue + 1000, "vault blue balance should not increase significantly");
     assertEq(afterSnap.ownerBlue, beforeSnap.ownerBlue, "owner should not receive blue tokens");
@@ -356,7 +356,8 @@ contract AegisDFFRedemptionFlowTest is Base_Test {
     // Redeem proportionally (returns mix of tokens, not converted)
     vm.prank(owner);
     uint256[] memory minAmounts = new uint256[](2);
-    (Currency[] memory tokens, uint256[] memory amounts) = vault.redeemFromPositions(sharesToRedeem, owner, owner, minAmounts);
+    (Currency[] memory tokens, uint256[] memory amounts) =
+      vault.redeemFromPositions(sharesToRedeem, owner, owner, minAmounts);
 
     // Post-state
     Snapshot memory afterSnap = _snapshotState(ids, owner);
@@ -407,10 +408,10 @@ contract AegisDFFRedemptionFlowTest is Base_Test {
     console2.log("Tokens returned", tokens.length);
     console2.log("Owner AG delta", ownerAgDelta);
     console2.log("Owner Blue delta", ownerBlueDelta);
-    
+
     // CRITICAL: Verify returned amounts match actual balance changes
     assertEq(tokens.length, 2, "Should return 2 tokens");
-    
+
     // Check first token (should be AG or Blue)
     if (tokens[0] == Currency.wrap(agToken)) {
       assertEq(amounts[0], ownerAgDelta, "Returned AG amount must match actual");
@@ -419,7 +420,7 @@ contract AegisDFFRedemptionFlowTest is Base_Test {
       assertEq(amounts[0], ownerBlueDelta, "Returned Blue amount must match actual");
       console2.log("Token[0] Blue amount matches:", amounts[0]);
     }
-    
+
     // Check second token
     if (tokens[1] == Currency.wrap(blueToken)) {
       assertEq(amounts[1], ownerBlueDelta, "Returned Blue amount must match actual");
@@ -505,7 +506,7 @@ contract AegisDFFRedemptionFlowTest is Base_Test {
     uint256 limitDelta = beforeSnap.dfmLimit - afterSnap.dfmLimit;
     uint256 engineShareDelta = beforeSnap.engineShares - afterSnap.engineShares;
     uint256 engineLimitDelta = beforeSnap.engineLimit - afterSnap.engineLimit;
-    
+
     // Verify vault balances
     console2.log("Vault AG before", beforeSnap.idleAg);
     console2.log("Vault AG after", afterSnap.idleAg);
@@ -535,7 +536,7 @@ contract AegisDFFRedemptionFlowTest is Base_Test {
     assertGt(limitDelta, 0, "dfm limit should decrease");
     assertGt(engineShareDelta, 0, "engine shares should decrease");
     assertGt(engineLimitDelta, 0, "engine limit should decrease");
-    
+
     // Verify vault isn't accumulating AG tokens (converted everything to blue)
     assertLe(afterSnap.idleAg, beforeSnap.idleAg, "vault AG should decrease or stay same");
     assertLe(afterSnap.idleBlue, beforeSnap.idleBlue + 1000, "vault blue balance should not increase significantly");
@@ -577,7 +578,7 @@ contract AegisDFFRedemptionFlowTest is Base_Test {
 
     // Test the overloaded function with minAmountOut
     uint256 minAmountOut = 1; // Very low, just to ensure it doesn't revert
-    
+
     vm.prank(owner);
     uint256 returnedAssets = vault.redeem(sharesToRedeem, owner, owner, minAmountOut);
 
@@ -642,7 +643,7 @@ contract AegisDFFRedemptionFlowTest is Base_Test {
     assertEq(returnedShares, actualSharesBurned, "Return value must match actual shares burned");
     assertGt(returnedShares, 0, "Should burn shares");
     assertGt(actualAgReceived, 0, "Owner should receive AG");
-    
+
     // Verify positions were withdrawn from
     assertLt(afterSnap.dfmBase, beforeSnap.dfmBase, "DFM base should decrease");
     assertLt(afterSnap.dfmLimit, beforeSnap.dfmLimit, "DFM limit should decrease");
@@ -696,27 +697,19 @@ contract AegisDFFRedemptionFlowTest is Base_Test {
     // Verify native V1 pool holds an active full-range base position with liquidity
     (uint256 nativeV1BaseId, uint256 nativeV1LimitId) = vault.getPoolPositions(nativeV1Pid);
     assertGt(nativeV1BaseId, 0, "native V1 base position missing");
-    assertGt(
-      lpm.getPositionLiquidity(nativeV1BaseId), 0, "native V1 base position lacks liquidity after rebalance"
-    );
+    assertGt(lpm.getPositionLiquidity(nativeV1BaseId), 0, "native V1 base position lacks liquidity after rebalance");
     // Optional limit should either be zero or hold liquidity if present
     if (nativeV1LimitId != 0) {
-      assertGt(
-        lpm.getPositionLiquidity(nativeV1LimitId), 0, "native V1 limit position lacks liquidity after rebalance"
-      );
+      assertGt(lpm.getPositionLiquidity(nativeV1LimitId), 0, "native V1 limit position lacks liquidity after rebalance");
     }
 
     // Verify native V2 pool minted engine shares and has an active tail position
     (uint256 nativeV2BaseId, uint256 nativeV2LimitId) = vault.getPoolPositions(nativeV2Pid);
     uint256 nativeV2ShareId = uint256(PoolId.unwrap(nativeV2Pid));
-    assertGt(
-      engine.balanceOf(address(vault), nativeV2ShareId), 0, "native V2 engine shares missing after rebalance"
-    );
+    assertGt(engine.balanceOf(address(vault), nativeV2ShareId), 0, "native V2 engine shares missing after rebalance");
     assertEq(nativeV2BaseId, 0, "native V2 base position should remain unused");
     assertGt(nativeV2LimitId, 0, "native V2 tail position missing");
-    assertGt(
-      lpm.getPositionLiquidity(nativeV2LimitId), 0, "native V2 tail position lacks liquidity after rebalance"
-    );
+    assertGt(lpm.getPositionLiquidity(nativeV2LimitId), 0, "native V2 tail position lacks liquidity after rebalance");
 
     deal(agToken, address(vault), IERC20(agToken).balanceOf(address(vault)) + 2e24);
 
@@ -728,8 +721,7 @@ contract AegisDFFRedemptionFlowTest is Base_Test {
     uint256 vaultEthBefore = address(vault).balance;
 
     vm.prank(owner);
-    uint256 nativeOut =
-      vault.redeemToOther(sharesToRedeem, owner, owner, nativeCurrency, 0);
+    uint256 nativeOut = vault.redeemToOther(sharesToRedeem, owner, owner, nativeCurrency, 0);
 
     uint256 ownerEthAfter = owner.balance;
     uint256 vaultEthAfter = address(vault).balance;
@@ -785,9 +777,7 @@ contract AegisDFFRedemptionFlowTest is Base_Test {
   function _swapIntoDfmPosition(uint256 amount) internal {
     PoolSwapTest.TestSettings memory settings = PoolSwapTest.TestSettings({ takeClaims: false, settleUsingBurn: false });
     SwapParams memory params = SwapParams({
-      zeroForOne: false,
-      amountSpecified: -int256(amount),
-      sqrtPriceLimitX96: TickMath.MAX_SQRT_PRICE - 1
+      zeroForOne: false, amountSpecified: -int256(amount), sqrtPriceLimitX96: TickMath.MAX_SQRT_PRICE - 1
     });
     vm.prank(user1);
     swapRouter.swap(dfmKey, params, settings, bytes(""));
@@ -796,9 +786,7 @@ contract AegisDFFRedemptionFlowTest is Base_Test {
   function _swapIntoEnginePosition(uint256 amount) internal {
     PoolSwapTest.TestSettings memory settings = PoolSwapTest.TestSettings({ takeClaims: false, settleUsingBurn: false });
     SwapParams memory params = SwapParams({
-      zeroForOne: false,
-      amountSpecified: -int256(amount),
-      sqrtPriceLimitX96: TickMath.MAX_SQRT_PRICE - 1
+      zeroForOne: false, amountSpecified: -int256(amount), sqrtPriceLimitX96: TickMath.MAX_SQRT_PRICE - 1
     });
     vm.prank(user1);
     swapRouter.swap(engineKey, params, settings, bytes(""));
@@ -807,9 +795,7 @@ contract AegisDFFRedemptionFlowTest is Base_Test {
   function _swapIntoNativePosition(PoolKey memory key, uint256 amount) internal {
     PoolSwapTest.TestSettings memory settings = PoolSwapTest.TestSettings({ takeClaims: false, settleUsingBurn: false });
     SwapParams memory params = SwapParams({
-      zeroForOne: true,
-      amountSpecified: -int256(amount),
-      sqrtPriceLimitX96: TickMath.MIN_SQRT_PRICE + 1
+      zeroForOne: true, amountSpecified: -int256(amount), sqrtPriceLimitX96: TickMath.MIN_SQRT_PRICE + 1
     });
     vm.deal(user1, amount);
     vm.prank(user1);
@@ -825,7 +811,7 @@ contract AegisDFFRedemptionFlowTest is Base_Test {
     require(dfmBaseId != 0, "DFM base missing");
     require(dfmLimitId != 0, "DFM limit missing");
 
-    (uint256 engineBaseId, uint256 engineLimitId) = vault.getPoolPositions(enginePid);
+    (, uint256 engineLimitId) = vault.getPoolPositions(enginePid);
     require(engineLimitId != 0, "Engine tail missing");
 
     uint256 engineShares = engine.balanceOf(address(vault), _engineShareId());
@@ -847,7 +833,7 @@ contract AegisDFFRedemptionFlowTest is Base_Test {
     uint256 idleAgBefore,
     uint256 idleAgAfter,
     uint256 ownerDelta
-  ) internal {
+  ) internal pure {
     console2.log(string.concat("\n--- ", label, " ---"));
     console2.log("DFM base before", baseBefore);
     console2.log("DFM base after", baseAfter);

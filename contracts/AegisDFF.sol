@@ -75,7 +75,7 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
   // Unified TWAP guard configuration (shared between rebalance and redeem)
   uint32 private _twapPeriod;
   uint32 private _auxTwapPeriod;
-  
+
   // Operation-specific tick deviation thresholds
   uint24 private _rebalanceTwapMaxTicks;
   uint24 private _redeemTwapMaxTicks;
@@ -117,7 +117,7 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
     // Unified TWAP periods for both rebalance and redeem operations
     _twapPeriod = 60; // 1 minute TWAP
     _auxTwapPeriod = 300; // 5 minute auxiliary TWAP
-    
+
     // Different tick deviation thresholds: rebalance is stricter, redeem is more lenient
     _rebalanceTwapMaxTicks = 10;
     _redeemTwapMaxTicks = 100;
@@ -357,12 +357,7 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
   }
 
   /// @inheritdoc IAegisDFF
-  function emergencyWithdraw(Currency token, uint256 amount, address to)
-    external
-    override
-    onlyOwner
-    nonReentrant
-  {
+  function emergencyWithdraw(Currency token, uint256 amount, address to) external override onlyOwner nonReentrant {
     if (to == address(0)) revert NullAddress();
 
     Currency assetCurrency = Currency.wrap(asset());
@@ -731,7 +726,7 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
     }
 
     _burn(ctx.owner, ctx.shares);
-    
+
     // Transfer recently deleted tokens proportionally with fee
     _transferRecentlyDeletedTokens(receiver, shares, supply, netBps);
   }
@@ -802,7 +797,7 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
     if (outputAmount > 0) {
       currency.transfer(ctx.receiver, outputAmount);
     }
-    
+
     // Transfer recently deleted tokens proportionally with 5% fee
     _transferRecentlyDeletedTokens(receiver, shares, supply, netBps);
   }
@@ -875,10 +870,10 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
     }
 
     agToken.transfer(receiver, assets);
-    
+
     // Transfer recently deleted tokens proportionally (no fee for redeem to AG)
     _transferRecentlyDeletedTokens(receiver, shares, supply, netBps);
-    
+
     return assets;
   }
 
@@ -1000,7 +995,7 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
 
       uint256 proportionalAmount = Math.mulDiv(balance, shares, supply);
       uint256 amountAfterFee = Math.mulDiv(proportionalAmount, netBps, MAX_BPS);
-      
+
       if (amountAfterFee > 0) {
         token.transfer(receiver, amountAfterFee);
       }

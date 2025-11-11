@@ -278,21 +278,19 @@ library AegisDFFPositionLib {
   /// @param amount Token amount
   /// @param isToken0 Whether the token is token0
   /// @return liquidity The calculated liquidity
-  function getLiquidityForSingleSide(
-    int24 tickLower,
-    int24 tickUpper,
-    uint256 amount,
-    bool isToken0
-  ) external pure returns (uint128 liquidity) {
+  function getLiquidityForSingleSide(int24 tickLower, int24 tickUpper, uint256 amount, bool isToken0)
+    external
+    pure
+    returns (uint128 liquidity)
+  {
     return _getLiquidityForSingleSide(tickLower, tickUpper, amount, isToken0);
   }
 
-  function _getLiquidityForSingleSide(
-    int24 tickLower,
-    int24 tickUpper,
-    uint256 amount,
-    bool isToken0
-  ) private pure returns (uint128 liquidity) {
+  function _getLiquidityForSingleSide(int24 tickLower, int24 tickUpper, uint256 amount, bool isToken0)
+    private
+    pure
+    returns (uint128 liquidity)
+  {
     uint160 sqrtLower = TickMath.getSqrtPriceAtTick(tickLower);
     uint160 sqrtUpper = TickMath.getSqrtPriceAtTick(tickUpper);
 
@@ -821,12 +819,9 @@ library AegisDFFPositionLib {
   /// @param engine The Aegis engine instance
   /// @param poolKey The pool key
   /// @param pid The pool ID
-  function withdrawAllEngineShares(
-    IAegisRouterV1 aegisRouter,
-    IAegisEngine engine,
-    PoolKey memory poolKey,
-    PoolId pid
-  ) internal {
+  function withdrawAllEngineShares(IAegisRouterV1 aegisRouter, IAegisEngine engine, PoolKey memory poolKey, PoolId pid)
+    internal
+  {
     // Get vault's share balance
     uint256 shareId = uint256(PoolId.unwrap(pid));
     uint256 vaultShares = engine.balanceOf(address(this), shareId);

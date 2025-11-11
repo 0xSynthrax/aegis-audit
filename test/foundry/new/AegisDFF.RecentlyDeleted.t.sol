@@ -28,11 +28,11 @@ contract AegisDFFRecentlyDeletedTest is AegisDFFRebalanceFlowTest {
 
   function setUp() public override {
     super.setUp();
-    
+
     // Transfer initial shares from test contract to owner
     // (vault mints 1B shares to deployer, which is this test contract)
     vault.transfer(owner, vault.balanceOf(address(this)));
-    
+
     // Use the engine pool that's already set up in parent
     // Fund vault with extra tokens
     deal(agToken, address(vault), SEED_AMOUNT * 5);
@@ -172,7 +172,7 @@ contract AegisDFFRecentlyDeletedTest is AegisDFFRebalanceFlowTest {
     // Capture total supply and shares before removal
     uint256 totalSupply = vault.totalSupply();
     uint256 sharesToRedeem = totalSupply / 10;
-    
+
     // Transfer shares to alice BEFORE removing pools
     vm.prank(owner);
     vault.transfer(alice, sharesToRedeem);
@@ -217,7 +217,7 @@ contract AegisDFFRecentlyDeletedTest is AegisDFFRebalanceFlowTest {
 
     // Transfer shares to alice and bob BEFORE removing pools
     uint256 aliceShares = totalSupply / 4; // 25%
-    uint256 bobShares = totalSupply / 4;   // 25%
+    uint256 bobShares = totalSupply / 4; // 25%
 
     vm.startPrank(owner);
     vault.transfer(alice, aliceShares);
@@ -308,10 +308,10 @@ contract AegisDFFRecentlyDeletedTest is AegisDFFRebalanceFlowTest {
     vm.startPrank(owner);
     vault.seedPool(enginePid, SEED_AMOUNT);
     vm.stopPrank();
-    
+
     // Fund vault with blue tokens so it can rebalance into engine
     deal(blueToken, address(vault), SEED_AMOUNT);
-    
+
     // Rebalance to create engine shares
     vm.prank(owner);
     vault.rebalanceFullRange(enginePid, false); // This creates engine shares for V2 pools
@@ -321,7 +321,7 @@ contract AegisDFFRecentlyDeletedTest is AegisDFFRebalanceFlowTest {
     IAegisEngine engine = IAegisEngine(engineAddr);
     uint256 shareId = uint256(PoolId.unwrap(enginePid));
     uint256 sharesBefore = engine.balanceOf(address(vault), shareId);
-    
+
     assertGt(sharesBefore, 0, "Vault should have engine shares before dismantle");
 
     // Dismantle the engine pool
@@ -343,12 +343,12 @@ contract AegisDFFRecentlyDeletedTest is AegisDFFRebalanceFlowTest {
     // Capture balances before removal
     uint256 vaultBlueBalanceBefore = IERC20(blueToken).balanceOf(address(vault));
     uint256 aliceBlueBalanceBefore = IERC20(blueToken).balanceOf(alice);
-    
+
     assertGt(vaultBlueBalanceBefore, 0, "Vault should have blue tokens");
 
     uint256 totalSupply = vault.totalSupply();
     uint256 sharesToRedeem = totalSupply / 10;
-    
+
     // Transfer shares to alice BEFORE removing pools
     vm.prank(owner);
     vault.transfer(alice, sharesToRedeem);

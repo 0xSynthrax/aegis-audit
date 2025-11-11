@@ -196,22 +196,8 @@ library AegisDFFRedeemLib {
 
       Currency token0 = slot.key.currency0;
       Currency token1 = slot.key.currency1;
-      totals.tokenCount = _trackToken(
-        totals,
-        balanceBefore,
-        token0,
-        ctx.agToken,
-        slot.key,
-        totals.tokenCount
-      );
-      totals.tokenCount = _trackToken(
-        totals,
-        balanceBefore,
-        token1,
-        ctx.agToken,
-        slot.key,
-        totals.tokenCount
-      );
+      totals.tokenCount = _trackToken(totals, balanceBefore, token0, ctx.agToken, slot.key, totals.tokenCount);
+      totals.tokenCount = _trackToken(totals, balanceBefore, token1, ctx.agToken, slot.key, totals.tokenCount);
     }
 
     // Pull proportional liquidity from each pool
@@ -387,11 +373,7 @@ library AegisDFFRedeemLib {
     return route.currency0.isAddressZero() && route.currency1.isAddressZero();
   }
 
-  function _deriveZeroForOne(
-    PoolKey memory route,
-    Currency from,
-    Currency to
-  ) private pure returns (bool) {
+  function _deriveZeroForOne(PoolKey memory route, Currency from, Currency to) private pure returns (bool) {
     if (route.currency0 == from && route.currency1 == to) return true;
     if (route.currency1 == from && route.currency0 == to) return false;
     revert IAegisErrors.RedemptionRouteMissing(from);

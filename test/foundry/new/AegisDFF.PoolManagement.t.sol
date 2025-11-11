@@ -3,7 +3,7 @@ pragma solidity ^0.8.25;
 
 import { AegisDFFRebalanceFlowTest } from "./AegisDFF.RebalanceFlow.t.sol";
 
-import { MockERC20 } from "../../../vendor/solmate/src/test/utils/mocks/MockERC20.sol";
+import { MockERC20 } from "solmate/src/test/utils/mocks/MockERC20.sol";
 import { IERC20 } from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 
 import { PoolKey } from "@uniswap/v4-core/src/types/PoolKey.sol";
@@ -49,11 +49,11 @@ contract MockHookNoEngine is IAegisHook {
     return ILimitOrderManager(address(0));
   }
 
-  function pause(bool) external pure override {}
+  function pause(bool) external pure override { }
 
-  function setHookFeePpm(PoolId, uint24) external pure override {}
+  function setHookFeePpm(PoolId, uint24) external pure override { }
 
-  function withdrawMarketShares(PoolId, address, uint256) external pure override {}
+  function withdrawMarketShares(PoolId, address, uint256) external pure override { }
 
   function hookFeePpm(PoolId) external pure override returns (uint24) {
     return 0;
@@ -171,7 +171,7 @@ contract AegisDFFPoolManagementTest is AegisDFFRebalanceFlowTest {
     vault.addPool(poolKey);
     vault.addPool(engineKey);
     vm.stopPrank();
-    
+
     // Call parent implementation
     super.test_seedSwapAndRebalanceDFMAndEngine();
   }
@@ -369,20 +369,20 @@ contract AegisDFFPoolManagementTest is AegisDFFRebalanceFlowTest {
 
     // First pool is already initialized from parent
     vault.addPool(poolKey);
-    
+
     // Initialize and add remaining pools
     PoolKey memory pool2 = _spotPoolWithToken(new MockERC20("ALT2", "ALT2", 18), int24(60));
     manager.initialize(pool2, SQRT_PRICE_1_1);
     vault.addPool(pool2);
-    
+
     PoolKey memory pool3 = _spotPoolWithToken(new MockERC20("ALT3", "ALT3", 18), int24(10));
     manager.initialize(pool3, SQRT_PRICE_1_1);
     vault.addPool(pool3);
-    
+
     PoolKey memory pool4 = _spotPoolWithToken(new MockERC20("ALT4", "ALT4", 18), int24(30));
     manager.initialize(pool4, SQRT_PRICE_1_1);
     vault.addPool(pool4);
-    
+
     PoolKey memory pool5 = _spotPoolWithToken(new MockERC20("ALT5", "ALT5", 18), int24(90));
     manager.initialize(pool5, SQRT_PRICE_1_1);
     vault.addPool(pool5);
@@ -402,7 +402,7 @@ contract AegisDFFPoolManagementTest is AegisDFFRebalanceFlowTest {
     vm.startPrank(owner);
     (PoolId pidA,) = vault.addPool(poolKey);
     (PoolId pidB,) = vault.addPool(engineKey);
-    
+
     // Initialize pool C before adding
     PoolKey memory poolC = _spotPoolWithToken(new MockERC20("ALT7", "ALT7", 18), int24(60));
     manager.initialize(poolC, SQRT_PRICE_1_1);
@@ -494,13 +494,8 @@ contract AegisDFFPoolManagementTest is AegisDFFRebalanceFlowTest {
     vm.prank(owner);
     (PoolId pid,) = vault.addPool(engineKey);
 
-    (
-      AegisTypes.HookVariant variant,
-      PoolKey memory returnedKey,
-      address engineAddr,
-      uint256 baseId,
-      uint256 limitId
-    ) = vault.getPoolInfo(pid);
+    (AegisTypes.HookVariant variant, PoolKey memory returnedKey, address engineAddr, uint256 baseId, uint256 limitId) =
+      vault.getPoolInfo(pid);
 
     assertEq(uint256(variant), uint256(AegisTypes.HookVariant.V2));
     assertEq(address(returnedKey.hooks), address(engineKey.hooks));
@@ -520,4 +515,3 @@ contract AegisDFFPoolManagementTest is AegisDFFRebalanceFlowTest {
   }
 }
 
- 

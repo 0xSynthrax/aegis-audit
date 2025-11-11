@@ -15,13 +15,12 @@ cache_path = "cache_forge"
 forge_version = ">=1.4.4"
 
 # Solidity compiler settings
-optimizer = true
-optimizer_runs = 1
+optimizer = false
 bytecode_hash = "none"  # Must match hardhat.config.ts for cross-tool compatibility
 via_ir = true
 
 # Test settings
-test = "tests" # temp; change to "test/foundry"
+test = "test/foundry"
 
 # Script directory for deployment scripts
 script = "script"

@@ -125,7 +125,7 @@ library AegisDFFAssetLib {
     for (uint8 j = 0; j < counted; ++j) {
       uint256 balance = countedTokens[j].balanceOfSelf();
       if (balance == 0) continue;
-      
+
       // Convert non-AG token balance to AG value using the same method as liquidity positions
       bool zeroForOne = !agIsToken0s[j]; // If AG is token0, we convert token1->token0 (zeroForOne=false)
       agTotal += OracleLibrary.getQuoteAtSqrtPrice(sqrtPriceX96s[j], uint128(balance), zeroForOne);
@@ -195,12 +195,11 @@ library AegisDFFAssetLib {
     totalShares = AegisStateLibrary.getTotalSupply(engine, shareId);
   }
 
-  function _v2AssetValue(
-    PoolId pid,
-    V2Context memory ctx,
-    uint160 sqrtPriceX96,
-    bool agIsToken0
-  ) private view returns (uint256) {
+  function _v2AssetValue(PoolId pid, V2Context memory ctx, uint160 sqrtPriceX96, bool agIsToken0)
+    private
+    view
+    returns (uint256)
+  {
     (uint256 shareBalance, uint256 totalShares) = v2ShareInfo(pid, ctx.engine);
     if (shareBalance == 0 || totalShares == 0) return 0;
 
