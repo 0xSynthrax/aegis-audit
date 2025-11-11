@@ -88,8 +88,7 @@ contract AegisShares is IAegisShares, ERC20Burnable, Ownable {
       token: token,
       amount: amount,
       to: to,
-      eta: eta,
-      executed: false
+      eta: eta
     });
 
     emit WithdrawalQueued(withdrawalHash, token, amount, to, eta);
@@ -99,21 +98,20 @@ contract AegisShares is IAegisShares, ERC20Burnable, Ownable {
   function cancelEmergencyWithdraw(bytes32 withdrawalHash) external override onlyOwner {
     IAegisShares.QueuedWithdrawal storage withdrawal = _queuedWithdrawals[withdrawalHash];
     if (withdrawal.eta == 0) revert WithdrawalNotQueued();
-    if (withdrawal.executed) revert WithdrawalNotQueued();
 
     delete _queuedWithdrawals[withdrawalHash];
     emit WithdrawalCancelled(withdrawalHash);
   }
 
   function executeEmergencyWithdraw(bytes32 withdrawalHash) external override onlyOwner {
-    IAegisShares.QueuedWithdrawal storage withdrawal = _queuedWithdrawals[withdrawalHash];
+    IAegisShares.QueuedWithdrawal memory withdrawal = _queuedWithdrawals[withdrawalHash];
 
     if (withdrawal.eta == 0) revert WithdrawalNotQueued();
-    if (withdrawal.executed) revert WithdrawalNotQueued();
     if (block.timestamp < withdrawal.eta) revert WithdrawalNotReady();
     if (block.timestamp > withdrawal.eta + GRACE_PERIOD) revert WithdrawalExpired();
 
-    withdrawal.executed = true;
+    // Delete to get gas refund
+    delete _queuedWithdrawals[withdrawalHash];
 
     withdrawal.token.safeTransfer(withdrawal.to, withdrawal.amount);
     emit WithdrawalExecuted(withdrawalHash, withdrawal.token, withdrawal.amount, withdrawal.to);
@@ -123,15 +121,14 @@ contract AegisShares is IAegisShares, ERC20Burnable, Ownable {
     external
     view
     override
-    returns (IERC20 token, uint256 amount, address to, uint256 eta, bool executed, bool ready, bool expired)
+    returns (IERC20 token, uint256 amount, address to, uint256 eta, bool ready, bool expired)
   {
     IAegisShares.QueuedWithdrawal memory withdrawal = _queuedWithdrawals[withdrawalHash];
     token = withdrawal.token;
     amount = withdrawal.amount;
     to = withdrawal.to;
     eta = withdrawal.eta;
-    executed = withdrawal.executed;
-    ready = block.timestamp >= eta && !executed && eta != 0;
+    ready = block.timestamp >= eta && eta != 0;
     expired = block.timestamp > eta + GRACE_PERIOD && eta != 0;
   }
 

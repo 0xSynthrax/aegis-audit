@@ -320,14 +320,13 @@ contract AegisSharesTest is Test {
     bytes32 hash = shares.queueEmergencyWithdraw(IERC20(address(randomToken)), 1000 * 1e18, owner);
 
     // Check status
-    (IERC20 token, uint256 amount, address to, uint256 eta, bool executed, bool ready, bool expired) =
+    (IERC20 token, uint256 amount, address to, uint256 eta, bool ready, bool expired) =
       shares.getWithdrawalStatus(hash);
     
     assertEq(address(token), address(randomToken));
     assertEq(amount, 1000 * 1e18);
     assertEq(to, owner);
     assertEq(eta, block.timestamp + 180 days);
-    assertFalse(executed);
     assertFalse(ready);
     assertFalse(expired);
 
@@ -339,7 +338,7 @@ contract AegisSharesTest is Test {
     vm.warp(block.timestamp + 180 days);
 
     // Now should be ready
-    (, , , , , ready, expired) = shares.getWithdrawalStatus(hash);
+    (, , , , ready, expired) = shares.getWithdrawalStatus(hash);
     assertTrue(ready);
     assertFalse(expired);
 
@@ -351,9 +350,14 @@ contract AegisSharesTest is Test {
 
     assertEq(randomToken.balanceOf(owner), balanceBefore + 1000 * 1e18);
 
-    // Check executed status
-    (, , , , executed, , ) = shares.getWithdrawalStatus(hash);
-    assertTrue(executed);
+    // Check withdrawal was deleted from storage after execution
+    (token, amount, to, eta, ready, expired) = shares.getWithdrawalStatus(hash);
+    assertEq(address(token), address(0)); // Deleted
+    assertEq(amount, 0); // Deleted
+    assertEq(to, address(0)); // Deleted
+    assertEq(eta, 0); // Deleted
+    assertFalse(ready); // False because eta is 0
+    assertFalse(expired); // False because eta is 0
   }
 
   function test_EmergencyWithdrawCancel() public {
@@ -367,7 +371,7 @@ contract AegisSharesTest is Test {
     shares.cancelEmergencyWithdraw(hash);
 
     // Check it's gone
-    (IERC20 token, , , uint256 eta, , , ) = shares.getWithdrawalStatus(hash);
+    (IERC20 token, , , uint256 eta, , ) = shares.getWithdrawalStatus(hash);
     assertEq(address(token), address(0));
     assertEq(eta, 0);
 
@@ -385,7 +389,7 @@ contract AegisSharesTest is Test {
     vm.warp(block.timestamp + 180 days + 14 days + 1);
 
     // Should be expired
-    (, , , , , , bool expired) = shares.getWithdrawalStatus(hash);
+    (, , , , , bool expired) = shares.getWithdrawalStatus(hash);
     assertTrue(expired);
 
     // Can't execute expired withdrawal

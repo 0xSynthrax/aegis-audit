@@ -81,17 +81,16 @@ interface IAegisShares {
   // -------------------------------------------------------------------------
 
   /// @notice Represents a queued emergency withdrawal
+  /// @dev Once executed or cancelled, the withdrawal is deleted from storage for gas refunds
   /// @param token The ERC20 token to withdraw
   /// @param amount The amount to withdraw
   /// @param to The destination address
   /// @param eta The timestamp when the withdrawal becomes executable
-  /// @param executed Whether the withdrawal has been executed
   struct QueuedWithdrawal {
     IERC20 token;
     uint256 amount;
     address to;
     uint256 eta;
-    bool executed;
   }
 
   // -------------------------------------------------------------------------
@@ -167,18 +166,18 @@ interface IAegisShares {
   function executeEmergencyWithdraw(bytes32 withdrawalHash) external;
 
   /// @notice Get the status of a queued withdrawal
+  /// @dev Executed/cancelled withdrawals are deleted from storage.
   /// @param withdrawalHash The unique identifier of the withdrawal
-  /// @return token The token being withdrawn
-  /// @return amount The amount being withdrawn
-  /// @return to The destination address
-  /// @return eta The timestamp when the withdrawal becomes executable
-  /// @return executed Whether the withdrawal has been executed
-  /// @return ready Whether the withdrawal is currently executable
-  /// @return expired Whether the withdrawal has passed its grace period
+  /// @return token The token being withdrawn (zero address if not queued)
+  /// @return amount The amount being withdrawn (zero if not queued)
+  /// @return to The destination address (zero address if not queued)
+  /// @return eta The timestamp when the withdrawal becomes executable (zero if not queued)
+  /// @return ready Whether the withdrawal is currently executable (false if not queued or eta is zero)
+  /// @return expired Whether the withdrawal has passed its grace period (false if not queued)
   function getWithdrawalStatus(bytes32 withdrawalHash)
     external
     view
-    returns (IERC20 token, uint256 amount, address to, uint256 eta, bool executed, bool ready, bool expired);
+    returns (IERC20 token, uint256 amount, address to, uint256 eta, bool ready, bool expired);
 
   // -------------------------------------------------------------------------
   // View Functions - Vesting Status
