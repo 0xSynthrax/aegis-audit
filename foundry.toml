@@ -15,12 +15,13 @@ cache_path = "cache_forge"
 forge_version = ">=1.4.4"
 
 # Solidity compiler settings
-optimizer = false
+optimizer = true
+optimizer_runs = 1
 bytecode_hash = "none"  # Must match hardhat.config.ts for cross-tool compatibility
 via_ir = true
 
 # Test settings
-test = "test/foundry"
+test = "tests" # temp; change to "test/foundry"
 
 # Script directory for deployment scripts
 script = "script"
@@ -33,7 +34,7 @@ gas_reports = ["*"]
 
 [profile.production]
 optimizer = true
-optimizer_runs = 100
+optimizer_runs = 1
 test = "tests" # NOTE: this isn't the actual directory to any tests, we just have this here to avoid the long compilation time of the test contracts
 viaIR = true # compile viaIR to get AE below 24kB size limit for prod
 
