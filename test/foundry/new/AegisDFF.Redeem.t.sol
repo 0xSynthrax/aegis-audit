@@ -4,6 +4,7 @@ pragma solidity ^0.8.25;
 import { Base_Test } from "aegis-dfm-test/revamped/Base_Test.sol";
 
 import { IERC20 } from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import { IERC20Errors } from "@openzeppelin/contracts/interfaces/draft-IERC6093.sol";
 import { IERC20Metadata } from "@openzeppelin/contracts/token/ERC20/extensions/IERC20Metadata.sol";
 import { Math } from "@openzeppelin/contracts/utils/math/Math.sol";
 
@@ -12,6 +13,7 @@ import { PoolKey } from "@uniswap/v4-core/src/types/PoolKey.sol";
 import { PoolId, PoolIdLibrary } from "@uniswap/v4-core/src/types/PoolId.sol";
 import { Currency, CurrencyLibrary } from "@uniswap/v4-core/src/types/Currency.sol";
 import { TickMath } from "@uniswap/v4-core/src/libraries/TickMath.sol";
+import { StateLibrary } from "@uniswap/v4-core/src/libraries/StateLibrary.sol";
 import { Hooks } from "@uniswap/v4-core/src/libraries/Hooks.sol";
 import { IHooks } from "@uniswap/v4-core/src/interfaces/IHooks.sol";
 import { SwapParams } from "@uniswap/v4-core/src/types/PoolOperation.sol";
@@ -26,6 +28,9 @@ import { RouterParameters } from "@uniswap/universal-router/contracts/types/Rout
 import { IUniversalRouter } from "../../../contracts/interfaces/external/IUniversalRouter.sol";
 
 import { AegisDFF } from "../../../contracts/AegisDFF.sol";
+import { AegisShares } from "../../../contracts/AegisShares.sol";
+import { AegisWithdrawal } from "../../../contracts/AegisWithdrawal.sol";
+import { IAegisErrors } from "../../../contracts/interfaces/IAegisErrors.sol";
 import { MAX_BPS, POSITIONS_FEE_BPS, OTHER_FEE_BPS } from "../../../contracts/libraries/Constants.sol";
 
 import { AegisEngine } from "@solo-labs/aegis-engine/contracts/AegisEngine.sol";
@@ -80,6 +85,12 @@ contract AegisDFFRedemptionFlowTest is Base_Test {
     uint256 idleBlue;
     uint256 ownerAg;
     uint256 ownerBlue;
+  }
+
+  struct NativePoolContext {
+    PoolId v1Pid;
+    PoolId v2Pid;
+    Currency currency;
   }
 
   function setUp() public override {
@@ -651,67 +662,8 @@ contract AegisDFFRedemptionFlowTest is Base_Test {
   }
 
   function testRedeemToNativeCurrencyAcrossHooks() public {
-    vm.warp(vault.REBALANCE_START() + 2);
-
-    Currency nativeCurrency = Currency.wrap(address(0));
-
-    PoolKey memory nativeV1Key = PoolKey({
-      currency0: nativeCurrency,
-      currency1: currency0,
-      fee: LPFeeLibrary.DYNAMIC_FEE_FLAG,
-      tickSpacing: 60,
-      hooks: IHooks(address(spot))
-    });
-    manager.initialize(nativeV1Key, SQRT_PRICE_1_1);
-    vm.prank(owner);
-    (PoolId nativeV1Pid,) = vault.addPool(nativeV1Key);
-    vm.prank(owner);
-    vault.seedPool(nativeV1Pid, SEED_AMOUNT);
-
-    PoolKey memory nativeV2Key = PoolKey({
-      currency0: nativeCurrency,
-      currency1: currency0,
-      fee: LPFeeLibrary.DYNAMIC_FEE_FLAG,
-      tickSpacing: 1,
-      hooks: IHooks(address(engineHook))
-    });
-    manager.initialize(nativeV2Key, SQRT_PRICE_1_1);
-    vm.prank(owner);
-    (PoolId nativeV2Pid,) = vault.addPool(nativeV2Key);
-    vm.prank(owner);
-    vault.seedPool(nativeV2Pid, SEED_AMOUNT);
-
-    _swapIntoNativePosition(nativeV1Key, SWAP_AMOUNT);
-    _swapIntoNativePosition(nativeV2Key, SWAP_AMOUNT);
-
-    vm.warp(block.timestamp + 5);
-    vm.roll(block.number + 1);
-
-    vm.deal(address(vault), address(vault).balance + 3e24);
-
-    vm.prank(owner);
-    vault.rebalanceFullRange(nativeV1Pid, false);
-    vm.prank(owner);
-    vault.rebalanceFullRange(nativeV2Pid, false);
-
-    // Verify native V1 pool holds an active full-range base position with liquidity
-    (uint256 nativeV1BaseId, uint256 nativeV1LimitId) = vault.getPoolPositions(nativeV1Pid);
-    assertGt(nativeV1BaseId, 0, "native V1 base position missing");
-    assertGt(lpm.getPositionLiquidity(nativeV1BaseId), 0, "native V1 base position lacks liquidity after rebalance");
-    // Optional limit should either be zero or hold liquidity if present
-    if (nativeV1LimitId != 0) {
-      assertGt(lpm.getPositionLiquidity(nativeV1LimitId), 0, "native V1 limit position lacks liquidity after rebalance");
-    }
-
-    // Verify native V2 pool minted engine shares and has an active tail position
-    (uint256 nativeV2BaseId, uint256 nativeV2LimitId) = vault.getPoolPositions(nativeV2Pid);
-    uint256 nativeV2ShareId = uint256(PoolId.unwrap(nativeV2Pid));
-    assertGt(engine.balanceOf(address(vault), nativeV2ShareId), 0, "native V2 engine shares missing after rebalance");
-    assertEq(nativeV2BaseId, 0, "native V2 base position should remain unused");
-    assertGt(nativeV2LimitId, 0, "native V2 tail position missing");
-    assertGt(lpm.getPositionLiquidity(nativeV2LimitId), 0, "native V2 tail position lacks liquidity after rebalance");
-
-    deal(agToken, address(vault), IERC20(agToken).balanceOf(address(vault)) + 2e24);
+    NativePoolContext memory nativeCtx = _prepareNativePools();
+    _assertNativePoolState(nativeCtx);
 
     uint256 totalSupplyBefore = vault.totalSupply();
     uint256 sharesToRedeem = totalSupplyBefore / 15;
@@ -721,7 +673,7 @@ contract AegisDFFRedemptionFlowTest is Base_Test {
     uint256 vaultEthBefore = address(vault).balance;
 
     vm.prank(owner);
-    uint256 nativeOut = vault.redeemToOther(sharesToRedeem, owner, owner, nativeCurrency, 0);
+    uint256 nativeOut = vault.redeemToOther(sharesToRedeem, owner, owner, nativeCtx.currency, 0);
 
     uint256 ownerEthAfter = owner.balance;
     uint256 vaultEthAfter = address(vault).balance;
@@ -731,9 +683,315 @@ contract AegisDFFRedemptionFlowTest is Base_Test {
     assertLe(vaultEthAfter, vaultEthBefore, "vault native balance should not increase");
   }
 
+  function testWithdrawHelperRedeemToAgMatchesBalanceChange() public {
+    _prepareRebalancedPools();
+
+    uint256 ownerShares = 1_000e18;
+    uint256 shareAmount = ownerShares / 2;
+    (AegisShares sharesHelper, AegisWithdrawal helper) = _deploySharesHelper(ownerShares, ownerShares);
+
+    vm.startPrank(owner);
+    sharesHelper.approve(address(helper), shareAmount);
+    uint256 ownerAgBefore = IERC20(agToken).balanceOf(owner);
+    (uint256 agOut, uint256 dffClaimed) = helper.redeemToAg(shareAmount, 0);
+    vm.stopPrank();
+
+    uint256 ownerAgAfter = IERC20(agToken).balanceOf(owner);
+    assertEq(dffClaimed, shareAmount, "helper should claim DFF 1:1 with shares");
+    assertGt(agOut, 0, "should receive non-zero AG");
+    assertEq(agOut, ownerAgAfter - ownerAgBefore, "AG amount mismatch");
+    assertEq(sharesHelper.balanceOf(owner), ownerShares - shareAmount, "shares not burned");
+    assertEq(IERC20(address(vault)).balanceOf(address(helper)), 0, "helper retained DFF");
+  }
+
+  function testWithdrawHelperRedeemToOtherNativeMatchesBalanceChange() public {
+    NativePoolContext memory nativeCtx = _prepareNativePools();
+    _assertNativePoolState(nativeCtx);
+
+    uint256 ownerShares = 1_200e18;
+    uint256 shareAmount = ownerShares / 3;
+    (AegisShares sharesHelper, AegisWithdrawal helper) = _deploySharesHelper(ownerShares, ownerShares);
+
+    vm.startPrank(owner);
+    sharesHelper.approve(address(helper), shareAmount);
+    uint256 ownerEthBefore = owner.balance;
+    (uint256 nativeOut, uint256 dffClaimed) = helper.redeemToOther(shareAmount, nativeCtx.currency, 0);
+    vm.stopPrank();
+
+    assertEq(dffClaimed, shareAmount, "helper should consume share amount");
+    assertGt(nativeOut, 0, "should receive non-zero native tokens");
+    assertEq(owner.balance - ownerEthBefore, nativeOut, "native amount mismatch");
+    assertEq(IERC20(address(vault)).balanceOf(address(helper)), 0, "helper retained DFF");
+  }
+
+  function testWithdrawHelperRedeemToOtherBluechipMatchesBalanceChange() public {
+    _prepareRebalancedPools();
+
+    uint256 ownerShares = 1_200e18;
+    uint256 shareAmount = ownerShares / 3;
+    (AegisShares sharesHelper, AegisWithdrawal helper) = _deploySharesHelper(ownerShares, ownerShares);
+
+    vm.startPrank(owner);
+    sharesHelper.approve(address(helper), shareAmount);
+    uint256 ownerBlueBefore = IERC20(blueToken).balanceOf(owner);
+    (uint256 blueOut, uint256 dffClaimed) = helper.redeemToOther(shareAmount, Currency.wrap(blueToken), 0);
+    vm.stopPrank();
+
+    assertEq(dffClaimed, shareAmount, "helper should consume share amount");
+    assertGt(blueOut, 0, "should receive non-zero bluechip tokens");
+    assertEq(IERC20(blueToken).balanceOf(owner) - ownerBlueBefore, blueOut, "bluechip amount mismatch");
+    assertEq(IERC20(address(vault)).balanceOf(address(helper)), 0, "helper retained DFF");
+  }
+
+  function testWithdrawHelperRedeemFromPositionsMatchesTokenReturns() public {
+    _prepareRebalancedPools();
+
+    uint256 ownerShares = 1_000e18;
+    uint256 shareAmount = ownerShares / 5;
+    (AegisShares sharesHelper, AegisWithdrawal helper) = _deploySharesHelper(ownerShares, ownerShares);
+
+    vm.startPrank(owner);
+    sharesHelper.approve(address(helper), shareAmount);
+    uint256 agBefore = IERC20(agToken).balanceOf(owner);
+    uint256 blueBefore = IERC20(blueToken).balanceOf(owner);
+    uint256[] memory minAmounts = new uint256[](0);
+    (Currency[] memory tokens, uint256[] memory amounts, uint256 dffClaimed) =
+      helper.redeemFromPositions(shareAmount, minAmounts);
+    vm.stopPrank();
+
+    assertEq(tokens.length, amounts.length, "tokens/amounts mismatch");
+    assertEq(dffClaimed, shareAmount, "helper should report DFF consumed");
+    assertGt(tokens.length, 0, "should receive at least one token type");
+
+    uint256 agDelta = IERC20(agToken).balanceOf(owner) - agBefore;
+    uint256 blueDelta = IERC20(blueToken).balanceOf(owner) - blueBefore;
+    uint256 agReported;
+    uint256 blueReported;
+    for (uint256 i = 0; i < tokens.length; ++i) {
+      address tokenAddr = Currency.unwrap(tokens[i]);
+      if (tokenAddr == agToken) {
+        agReported += amounts[i];
+      } else if (tokenAddr == blueToken) {
+        blueReported += amounts[i];
+      }
+    }
+    assertEq(agReported, agDelta, "AG output mismatch");
+    assertEq(blueReported, blueDelta, "Blue output mismatch");
+    assertGt(agDelta + blueDelta, 0, "should receive non-zero total tokens");
+  }
+
+  function testWithdrawHelperRequiresShareAllowance() public {
+    _prepareRebalancedPools();
+
+    uint256 ownerShares = 1_000e18;
+    uint256 shareAmount = ownerShares / 4;
+    (AegisShares sharesHelper, AegisWithdrawal helper) = _deploySharesHelper(ownerShares, ownerShares);
+
+    vm.startPrank(owner);
+    vm.expectRevert(
+      abi.encodeWithSelector(IERC20Errors.ERC20InsufficientAllowance.selector, address(helper), 0, shareAmount)
+    );
+    helper.redeemToAg(shareAmount, 0);
+    vm.stopPrank();
+  }
+
+  function testWithdrawHelperPropagatesSlippageGuards() public {
+    _prepareRebalancedPools();
+
+    uint256 ownerShares = 1_000e18;
+    uint256 shareAmount = ownerShares / 2;
+    (AegisShares sharesHelper, AegisWithdrawal helper) = _deploySharesHelper(ownerShares, ownerShares);
+
+    vm.startPrank(owner);
+    sharesHelper.approve(address(helper), shareAmount);
+    vm.expectRevert(IAegisErrors.InsufficientOutput.selector);
+    helper.redeemToAg(shareAmount, type(uint256).max);
+    vm.stopPrank();
+  }
+
+  function testWithdrawHelperSweepsResidualDff() public {
+    _prepareRebalancedPools();
+
+    uint256 ownerShares = 1_000e18;
+    uint256 shareAmount = ownerShares / 4;
+    (AegisShares sharesHelper, AegisWithdrawal helper) = _deploySharesHelper(ownerShares, ownerShares);
+
+    uint256 residual = 10e18;
+    uint256 ownerDffBefore = vault.balanceOf(owner);
+
+    vm.startPrank(owner);
+    sharesHelper.approve(address(helper), shareAmount);
+    vault.transfer(address(helper), residual);
+    helper.redeemToAg(shareAmount, 0);
+    vm.stopPrank();
+
+    assertEq(vault.balanceOf(owner), ownerDffBefore, "residual DFF not returned");
+    assertEq(IERC20(address(vault)).balanceOf(address(helper)), 0, "helper retained DFF balance");
+  }
+
   // -------------------------------------------------------------------------
   // Helpers
   // -------------------------------------------------------------------------
+
+  function _deploySharesHelper(uint256 ownerShareAmount, uint256 dffFunding)
+    internal
+    returns (AegisShares shares_, AegisWithdrawal helper_)
+  {
+    require(ownerShareAmount > 0 && dffFunding > 0, "helper config zero");
+    uint256 commencement = block.timestamp + 1 days;
+    shares_ = new AegisShares(IERC20(address(vault)), commencement, 30, "Helper Network");
+    helper_ = new AegisWithdrawal(shares_, vault);
+
+    vm.prank(owner);
+    vault.transfer(address(shares_), dffFunding);
+
+    uint256 initialSupply = shares_.balanceOf(address(this));
+    require(ownerShareAmount <= initialSupply, "insufficient helper shares");
+
+    shares_.transfer(owner, ownerShareAmount);
+    uint256 remainder = shares_.balanceOf(address(this));
+    if (remainder > 0) {
+      shares_.burn(remainder);
+    }
+
+    vm.warp(commencement + shares_.DURATION_SECONDS() + 1);
+    return (shares_, helper_);
+  }
+
+  function _prepareNativePools() internal returns (NativePoolContext memory ctx) {
+    vm.warp(vault.REBALANCE_START() + 2);
+
+    ctx.currency = Currency.wrap(address(0));
+
+    PoolKey memory nativeV1Key = PoolKey({
+      currency0: ctx.currency,
+      currency1: currency0,
+      fee: LPFeeLibrary.DYNAMIC_FEE_FLAG,
+      tickSpacing: 60,
+      hooks: IHooks(address(spot))
+    });
+    manager.initialize(nativeV1Key, SQRT_PRICE_1_1);
+    vm.prank(owner);
+    (ctx.v1Pid,) = vault.addPool(nativeV1Key);
+    vm.prank(owner);
+    vault.seedPool(ctx.v1Pid, SEED_AMOUNT);
+
+    PoolKey memory nativeV2Key = PoolKey({
+      currency0: ctx.currency,
+      currency1: currency0,
+      fee: LPFeeLibrary.DYNAMIC_FEE_FLAG,
+      tickSpacing: 1,
+      hooks: IHooks(address(engineHook))
+    });
+    manager.initialize(nativeV2Key, SQRT_PRICE_1_1);
+    vm.prank(owner);
+    (ctx.v2Pid,) = vault.addPool(nativeV2Key);
+    vm.prank(owner);
+    vault.seedPool(ctx.v2Pid, SEED_AMOUNT);
+
+    // Capture prices before swaps
+    (uint160 sqrtPriceX96V1Before,,,) = StateLibrary.getSlot0(manager, ctx.v1Pid);
+    (uint160 sqrtPriceX96V2Before,,,) = StateLibrary.getSlot0(manager, ctx.v2Pid);
+
+
+    _swapIntoNativePosition(nativeV1Key, SWAP_AMOUNT);
+    _swapIntoNativePosition(nativeV2Key, SWAP_AMOUNT);
+
+    // Verify prices changed after swaps
+    (uint160 sqrtPriceX96V1After,,,) = StateLibrary.getSlot0(manager, ctx.v1Pid);
+    (uint160 sqrtPriceX96V2After,,,) = StateLibrary.getSlot0(manager, ctx.v2Pid);
+
+    assertNotEq(sqrtPriceX96V1After, sqrtPriceX96V1Before, "V1 pool price should change after swap");
+    assertNotEq(sqrtPriceX96V2After, sqrtPriceX96V2Before, "V2 pool price should change after swap");
+
+    vm.warp(block.timestamp + 5);
+    vm.roll(block.number + 1);
+
+    //vm.deal(address(vault), address(vault).balance + 3e24);
+
+    // Capture positions and native balance before rebalance
+    (uint256 v1BaseIdBefore, uint256 v1LimitIdBefore) = vault.getPoolPositions(ctx.v1Pid);
+    (uint256 v2BaseIdBefore, uint256 v2LimitIdBefore) = vault.getPoolPositions(ctx.v2Pid);
+    uint256 v1BaseLiquidityBefore = v1BaseIdBefore > 0 ? lpm.getPositionLiquidity(v1BaseIdBefore) : 0;
+    uint256 v1LimitLiquidityBefore = v1LimitIdBefore > 0 ? lpm.getPositionLiquidity(v1LimitIdBefore) : 0;
+    uint256 v2BaseLiquidityBefore = v2BaseIdBefore > 0 ? lpm.getPositionLiquidity(v2BaseIdBefore) : 0;
+    uint256 v2LimitLiquidityBefore = v2LimitIdBefore > 0 ? lpm.getPositionLiquidity(v2LimitIdBefore) : 0;
+    uint256 vaultNativeBalanceBefore = address(vault).balance;
+    uint256 v2ShareId = uint256(PoolId.unwrap(ctx.v2Pid));
+    uint256 v2EngineSharesBefore = engine.balanceOf(address(vault), v2ShareId);
+
+    console2.log("=== BEFORE REBALANCE ===");
+    console2.log("V1 base position ID:", v1BaseIdBefore);
+    console2.log("V1 base liquidity:", v1BaseLiquidityBefore);
+    console2.log("V1 limit position ID:", v1LimitIdBefore);
+    console2.log("V1 limit liquidity:", v1LimitLiquidityBefore);
+    console2.log("V2 base position ID:", v2BaseIdBefore);
+    console2.log("V2 base liquidity:", v2BaseLiquidityBefore);
+    console2.log("V2 limit position ID:", v2LimitIdBefore);
+    console2.log("V2 limit liquidity:", v2LimitLiquidityBefore);
+    console2.log("V2 engine shares:", v2EngineSharesBefore);
+    console2.log("Vault native balance:", vaultNativeBalanceBefore);
+
+    vm.prank(owner);
+    vault.rebalanceFullRange(ctx.v1Pid, false);
+    vm.prank(owner);
+    vault.rebalanceFullRange(ctx.v2Pid, false);
+
+    // Capture positions and native balance after rebalance
+    (uint256 v1BaseIdAfter, uint256 v1LimitIdAfter) = vault.getPoolPositions(ctx.v1Pid);
+    (uint256 v2BaseIdAfter, uint256 v2LimitIdAfter) = vault.getPoolPositions(ctx.v2Pid);
+    uint256 v1BaseLiquidityAfter = v1BaseIdAfter > 0 ? lpm.getPositionLiquidity(v1BaseIdAfter) : 0;
+    uint256 v1LimitLiquidityAfter = v1LimitIdAfter > 0 ? lpm.getPositionLiquidity(v1LimitIdAfter) : 0;
+    uint256 v2BaseLiquidityAfter = v2BaseIdAfter > 0 ? lpm.getPositionLiquidity(v2BaseIdAfter) : 0;
+    uint256 v2LimitLiquidityAfter = v2LimitIdAfter > 0 ? lpm.getPositionLiquidity(v2LimitIdAfter) : 0;
+    uint256 vaultNativeBalanceAfter = address(vault).balance;
+    uint256 v2EngineSharesAfter = engine.balanceOf(address(vault), v2ShareId);
+
+    console2.log("=== AFTER REBALANCE ===");
+    console2.log("V1 base position ID:", v1BaseIdAfter);
+    console2.log("V1 base liquidity:", v1BaseLiquidityAfter);
+    console2.log("V1 limit position ID:", v1LimitIdAfter);
+    console2.log("V1 limit liquidity:", v1LimitLiquidityAfter);
+    console2.log("V2 base position ID:", v2BaseIdAfter);
+    console2.log("V2 base liquidity:", v2BaseLiquidityAfter);
+    console2.log("V2 limit position ID:", v2LimitIdAfter);
+    console2.log("V2 limit liquidity:", v2LimitLiquidityAfter);
+    console2.log("V2 engine shares:", v2EngineSharesAfter);
+    console2.log("Vault native balance:", vaultNativeBalanceAfter);
+
+    //deal(agToken, address(vault), IERC20(agToken).balanceOf(address(vault)) + 2e24);
+
+    // Log pool keys at the end
+    console2.log("=== POOL KEYS ===");
+    console2.log("V1 Pool Key - currency0:", Currency.unwrap(nativeV1Key.currency0));
+    console2.log("V1 Pool Key - currency1:", Currency.unwrap(nativeV1Key.currency1));
+    console2.log("V1 Pool Key - fee:", nativeV1Key.fee);
+    console2.log("V1 Pool Key - tickSpacing:", nativeV1Key.tickSpacing);
+    console2.log("V1 Pool Key - hooks:", address(nativeV1Key.hooks));
+    console2.log("V2 Pool Key - currency0:", Currency.unwrap(nativeV2Key.currency0));
+    console2.log("V2 Pool Key - currency1:", Currency.unwrap(nativeV2Key.currency1));
+    console2.log("V2 Pool Key - fee:", nativeV2Key.fee);
+    console2.log("V2 Pool Key - tickSpacing:", nativeV2Key.tickSpacing);
+    console2.log("V2 Pool Key - hooks:", address(nativeV2Key.hooks));
+
+    return ctx;
+  }
+
+  function _assertNativePoolState(NativePoolContext memory ctx) internal view {
+    (uint256 nativeV1BaseId, uint256 nativeV1LimitId) = vault.getPoolPositions(ctx.v1Pid);
+    assertGt(nativeV1BaseId, 0, "native V1 base position missing");
+    assertGt(lpm.getPositionLiquidity(nativeV1BaseId), 0, "native V1 base position lacks liquidity after rebalance");
+    if (nativeV1LimitId != 0) {
+      assertGt(lpm.getPositionLiquidity(nativeV1LimitId), 0, "native V1 limit position lacks liquidity after rebalance");
+    }
+
+    (uint256 nativeV2BaseId, uint256 nativeV2LimitId) = vault.getPoolPositions(ctx.v2Pid);
+    uint256 nativeV2ShareId = uint256(PoolId.unwrap(ctx.v2Pid));
+    assertGt(engine.balanceOf(address(vault), nativeV2ShareId), 0, "native V2 engine shares missing after rebalance");
+    assertEq(nativeV2BaseId, 0, "native V2 base position should remain unused");
+    assertGt(nativeV2LimitId, 0, "native V2 tail position missing");
+    assertGt(lpm.getPositionLiquidity(nativeV2LimitId), 0, "native V2 tail position lacks liquidity after rebalance");
+  }
 
   function _prepareRebalancedPools() internal {
     vm.warp(vault.REBALANCE_START() + 2);
