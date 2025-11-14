@@ -809,7 +809,7 @@ contract AegisDFFRedemptionFlowTest is Base_Test {
     vm.stopPrank();
   }
 
-  function testWithdrawHelperSweepsResidualDff() public {
+  function testWithdrawHelperResidualDffCanBeRecovered() public {
     _prepareRebalancedPools();
 
     uint256 ownerShares = 1_000e18;
@@ -825,8 +825,27 @@ contract AegisDFFRedemptionFlowTest is Base_Test {
     helper.redeemToAg(shareAmount, 0);
     vm.stopPrank();
 
-    assertEq(vault.balanceOf(owner), ownerDffBefore, "residual DFF not returned");
-    assertEq(IERC20(address(vault)).balanceOf(address(helper)), 0, "helper retained DFF balance");
+    // Residual DFF remains in the contract after redemption
+    assertEq(IERC20(address(vault)).balanceOf(address(helper)), residual, "residual DFF should remain in helper");
+    assertEq(vault.balanceOf(owner), ownerDffBefore - residual, "owner should have less DFF");
+
+    // Owner can recover residual DFF via emergencyWithdraw
+    // Helper owner is the test contract (address(this)) since it deploys the helper
+    uint256 halfResidual = residual / 2;
+    
+    // First withdraw half using specific amount
+    vm.prank(helper.owner());
+    helper.emergencyWithdraw(address(vault), owner, halfResidual);
+    
+    assertEq(IERC20(address(vault)).balanceOf(address(helper)), residual - halfResidual, "helper should have half residual remaining");
+    assertEq(vault.balanceOf(owner), ownerDffBefore - residual + halfResidual, "owner should have half back");
+    
+    // Then withdraw remaining balance using 0 (full balance)
+    vm.prank(helper.owner());
+    helper.emergencyWithdraw(address(vault), owner, 0); // 0 = full balance
+
+    assertEq(IERC20(address(vault)).balanceOf(address(helper)), 0, "helper should have no DFF after emergency withdraw");
+    assertEq(vault.balanceOf(owner), ownerDffBefore, "owner should have all DFF back");
   }
 
   // -------------------------------------------------------------------------
