@@ -186,12 +186,7 @@ contract DeployFullSystem is Script {
     console2.log("\n=== STEP 12: Deploy AegisShares ===");
     uint256 commencement = block.timestamp + 1 hours; // Start in 1 hour
     uint256 durationDays = 30; // 1 month vesting
-    addrs.aegisShares = new AegisShares(
-      IERC20(address(addrs.aegisDFF)),
-      commencement,
-      durationDays,
-      "Unichain"
-    );
+    addrs.aegisShares = new AegisShares(IERC20(address(addrs.aegisDFF)), commencement, durationDays, "Unichain");
     console2.log("AegisShares deployed:", address(addrs.aegisShares));
     console2.log("Vesting start:", commencement);
     console2.log("Vesting duration:", durationDays, "days");
@@ -224,18 +219,14 @@ contract DeployFullSystem is Script {
       address(aegis) < address(bluechip) ? (aegisCurrency, bluechipCurrency) : (bluechipCurrency, aegisCurrency);
 
     PoolKey memory key = PoolKey({
-      currency0: currency0,
-      currency1: currency1,
-      fee: POOL_FEE,
-      tickSpacing: TICK_SPACING,
-      hooks: IHooks(MOCK_HOOK_V1)
+      currency0: currency0, currency1: currency1, fee: POOL_FEE, tickSpacing: TICK_SPACING, hooks: IHooks(MOCK_HOOK_V1)
     });
 
     poolId = key.toId();
 
     // Initialize pool with 1:1 price (sqrtPriceX96 = sqrt(1) * 2^96)
     uint160 sqrtPriceX96 = 79228162514264337593543950336; // sqrt(1) * 2^96
-    
+
     try IPoolManager(POOL_MANAGER).initialize(key, sqrtPriceX96) {
       console2.log(name, "pool initialized at 1:1 price");
     } catch {
@@ -253,7 +244,7 @@ contract DeployFullSystem is Script {
   function _seedPool(AegisDFF dff, PoolId poolId, string memory name) internal {
     console2.log("\nSeeding pool:", name);
     console2.log("Amount:", SEED_AMOUNT / 1e18, "AG");
-    
+
     try dff.seedPool(poolId, SEED_AMOUNT) returns (uint256 tokenId) {
       console2.log("Pool seeded successfully");
       console2.log("NFT ID:", tokenId);
@@ -266,18 +257,18 @@ contract DeployFullSystem is Script {
   function _transferBluechipToDFF(AegisDFF dff, MockBluechip bluechip, string memory name) internal {
     console2.log("\nTransferring", name, "to DFF vault...");
     console2.log("Amount:", SWAP_AMOUNT / 1e18, name);
-    
+
     // Simply transfer bluechip tokens directly to the DFF vault
     // The next rebalance will automatically deploy these as liquidity
     bluechip.transfer(address(dff), SWAP_AMOUNT);
-    
+
     console2.log("Transfer successful -", name, "now in DFF vault");
   }
 
   function _rebalancePool(AegisDFF dff, PoolId poolId, string memory name) internal {
     console2.log("\nRebalancing pool:", name);
     console2.log("Strategy: Full range");
-    
+
     try dff.rebalanceFullRange(poolId, false) returns (uint128 baseLiq, uint128 limitLiq) {
       console2.log("Pool rebalanced successfully");
       console2.log("Base liquidity:", baseLiq);
@@ -286,6 +277,5 @@ contract DeployFullSystem is Script {
       console2.log("WARNING: Pool rebalance failed");
     }
   }
-
 }
 

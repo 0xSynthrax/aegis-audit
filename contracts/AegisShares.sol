@@ -84,12 +84,8 @@ contract AegisShares is IAegisShares, ERC20Burnable, Ownable {
     uint256 eta = block.timestamp + WITHDRAWAL_DELAY;
     bytes32 withdrawalHash = keccak256(abi.encode(token, amount, to, eta));
 
-    _queuedWithdrawals[withdrawalHash] = IAegisShares.QueuedWithdrawal({
-      token: token,
-      amount: amount,
-      to: to,
-      eta: eta
-    });
+    _queuedWithdrawals[withdrawalHash] =
+      IAegisShares.QueuedWithdrawal({ token: token, amount: amount, to: to, eta: eta });
 
     emit WithdrawalQueued(withdrawalHash, token, amount, to, eta);
     return withdrawalHash;

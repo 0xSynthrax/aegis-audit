@@ -514,11 +514,12 @@ contract AegisDFFComprehensiveFuzzTest is Base_Test {
     uint160 sqrtPriceLimit = zeroForOne ? TickMath.MIN_SQRT_PRICE + 1 : TickMath.MAX_SQRT_PRICE - 1;
 
     int256 amountSpecified = zeroForOne ? int256(amount) : -int256(amount);
-    SwapParams memory params = SwapParams({ zeroForOne: zeroForOne, amountSpecified: amountSpecified, sqrtPriceLimitX96: sqrtPriceLimit });
+    SwapParams memory params =
+      SwapParams({ zeroForOne: zeroForOne, amountSpecified: amountSpecified, sqrtPriceLimitX96: sqrtPriceLimit });
 
     vm.prank(user1);
-    try swapRouter.swap(key, params, settings, bytes("")) {
-    } catch {
+    try swapRouter.swap(key, params, settings, bytes("")) { }
+      catch {
       // Swaps can revert in extreme conditions; skip and continue fuzz run
     }
   }
@@ -563,7 +564,7 @@ contract AegisDFFComprehensiveFuzzTest is Base_Test {
   /// @notice Execute upward trending swaps across all pools
   function _executeUpwardTrendingSwaps() internal {
     console2.log("\n=== Phase 2: Upward Trending Swaps ===");
-    
+
     for (uint256 i = 0; i < 10; i++) {
       uint256 poolIdx = _randomBounded(i, 100, 0, 5);
       (PoolKey memory key, PoolId pid, string memory name) = _getPoolKeyByIndex(poolIdx);
@@ -743,7 +744,7 @@ contract AegisDFFComprehensiveFuzzTest is Base_Test {
 
     for (uint256 poolIdx = 0; poolIdx < 5; poolIdx++) {
       (PoolKey memory key, PoolId pid, string memory name) = _getEngineKeyByIndex(poolIdx);
-      
+
       uint256 engineShareId = uint256(PoolId.unwrap(pid));
       uint256 sharesBefore = engine.balanceOf(address(vault), engineShareId);
 
@@ -899,7 +900,6 @@ contract AegisDFFComprehensiveFuzzTest is Base_Test {
             console2.log("Token:", targetToken);
             console2.log("Received:", afterBalance - balanceBefore);
           }
-
         }
       }
 
@@ -1010,6 +1010,5 @@ contract AegisDFFComprehensiveFuzzTest is Base_Test {
     console2.log("Received:", tokenAfter - tokenBefore);
     vm.revertTo(snapshot);
   }
-
 }
 

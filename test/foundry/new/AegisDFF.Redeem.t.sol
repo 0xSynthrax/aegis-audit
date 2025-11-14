@@ -893,7 +893,6 @@ contract AegisDFFRedemptionFlowTest is Base_Test {
     (uint160 sqrtPriceX96V1Before,,,) = StateLibrary.getSlot0(manager, ctx.v1Pid);
     (uint160 sqrtPriceX96V2Before,,,) = StateLibrary.getSlot0(manager, ctx.v2Pid);
 
-
     _swapIntoNativePosition(nativeV1Key, SWAP_AMOUNT);
     _swapIntoNativePosition(nativeV2Key, SWAP_AMOUNT);
 

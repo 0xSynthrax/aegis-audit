@@ -49,7 +49,7 @@ contract AegisSharesTest is Test {
 
     // Distribute shares to users
     shares.transfer(alice, 4_000_000 * 1e18); // 40%
-    shares.transfer(bob, 3_000_000 * 1e18);   // 30%
+    shares.transfer(bob, 3_000_000 * 1e18); // 30%
     shares.transfer(carol, 2_000_000 * 1e18); // 20%
     // Owner keeps 1_000_000 (10%)
   }
@@ -90,7 +90,7 @@ contract AegisSharesTest is Test {
     // Set timestamp to a known value to avoid underflow
     vm.warp(365 days); // Set to 1 year out
     uint256 pastTime = block.timestamp - 1 days;
-    
+
     vm.expectRevert(IAegisShares.CommencementAlreadyPassed.selector);
     new AegisShares(IERC20(address(aegisDFF)), pastTime, VESTING_DAYS, "Test");
   }
@@ -159,7 +159,7 @@ contract AegisSharesTest is Test {
     vm.warp(commencement + 365 days);
     vm.prank(alice);
     uint256 claimed = shares.claimAegisDff(aliceShares, alice);
-    
+
     uint256 expected25 = expectedFullVesting / 4;
     assertApproxEqRel(claimed, expected25, 0.01e18);
     assertEq(aegisDFF.balanceOf(alice), claimed);
@@ -214,7 +214,7 @@ contract AegisSharesTest is Test {
     uint256 bobShares = shares.balanceOf(bob);
     uint256 bobPerShare = shares.aegisDffPerAegisShares();
     uint256 bobFullVesting = (bobShares * bobPerShare) / 1e18;
-    
+
     // Bob would get 50% of 900k = 450k at full vesting (not 300k)
     assertApproxEqRel(bobFullVesting, 450_000 * 1e18, 0.01e18);
   }
@@ -244,7 +244,7 @@ contract AegisSharesTest is Test {
 
     vm.prank(bob);
     uint256 bobClaimed = shares.claimAegisDff(bobInitialShares, bob);
-    
+
     // Bob gets 50% of 800k = 400k (not 300k!)
     assertApproxEqRel(bobClaimed, 400_000 * 1e18, 0.01e18);
 
@@ -286,14 +286,14 @@ contract AegisSharesTest is Test {
 
     // Carol waits until 100%
     vm.warp(commencement + VESTING_DAYS * 1 days);
-    
+
     uint256 carolExpected = shares.aegisDffForShares(carolInitialShares);
-    
+
     vm.prank(carol);
     uint256 carolActual = shares.claimAegisDff(carolInitialShares, carol);
 
     assertEq(carolActual, carolExpected);
-    
+
     // Carol benefits from both Alice and Bob withdrawing early
     // She gets more than her original 20% proportion
     assertGt(carolActual, 200_000 * 1e18);
@@ -316,13 +316,12 @@ contract AegisSharesTest is Test {
       owner,
       block.timestamp + 180 days
     );
-    
+
     bytes32 hash = shares.queueEmergencyWithdraw(IERC20(address(randomToken)), 1000 * 1e18, owner);
 
     // Check status
-    (IERC20 token, uint256 amount, address to, uint256 eta, bool ready, bool expired) =
-      shares.getWithdrawalStatus(hash);
-    
+    (IERC20 token, uint256 amount, address to, uint256 eta, bool ready, bool expired) = shares.getWithdrawalStatus(hash);
+
     assertEq(address(token), address(randomToken));
     assertEq(amount, 1000 * 1e18);
     assertEq(to, owner);
@@ -338,7 +337,7 @@ contract AegisSharesTest is Test {
     vm.warp(block.timestamp + 180 days);
 
     // Now should be ready
-    (, , , , ready, expired) = shares.getWithdrawalStatus(hash);
+    (,,,, ready, expired) = shares.getWithdrawalStatus(hash);
     assertTrue(ready);
     assertFalse(expired);
 
@@ -371,7 +370,7 @@ contract AegisSharesTest is Test {
     shares.cancelEmergencyWithdraw(hash);
 
     // Check it's gone
-    (IERC20 token, , , uint256 eta, , ) = shares.getWithdrawalStatus(hash);
+    (IERC20 token,,, uint256 eta,,) = shares.getWithdrawalStatus(hash);
     assertEq(address(token), address(0));
     assertEq(eta, 0);
 
@@ -389,7 +388,7 @@ contract AegisSharesTest is Test {
     vm.warp(block.timestamp + 180 days + 14 days + 1);
 
     // Should be expired
-    (, , , , , bool expired) = shares.getWithdrawalStatus(hash);
+    (,,,,, bool expired) = shares.getWithdrawalStatus(hash);
     assertTrue(expired);
 
     // Can't execute expired withdrawal
@@ -412,7 +411,7 @@ contract AegisSharesTest is Test {
 
   function test_CannotExecuteNonQueuedWithdrawal() public {
     bytes32 fakeHash = keccak256("fake");
-    
+
     vm.expectRevert(IAegisShares.WithdrawalNotQueued.selector);
     shares.executeEmergencyWithdraw(fakeHash);
   }
@@ -483,30 +482,30 @@ contract AegisSharesTest is Test {
 
   function test_ClaimZeroShares() public {
     vm.warp(commencement + 1 days);
-    
+
     vm.prank(alice);
     uint256 claimed = shares.claimAegisDff(0, alice);
-    
+
     assertEq(claimed, 0);
     assertEq(shares.balanceOf(alice), 4_000_000 * 1e18); // No change
   }
 
   function test_CompleteFunction() public {
     assertFalse(shares.complete());
-    
+
     vm.warp(commencement + VESTING_DAYS * 1 days - 1);
     assertFalse(shares.complete());
-    
+
     vm.warp(commencement + VESTING_DAYS * 1 days);
     assertTrue(shares.complete());
-    
+
     vm.warp(commencement + VESTING_DAYS * 1 days + 1000);
     assertTrue(shares.complete());
   }
 
   function test_AgeSecondsBeforeCommencement() public {
     assertEq(shares.ageSeconds(), 0);
-    
+
     vm.warp(commencement - 1);
     assertEq(shares.ageSeconds(), 0);
   }
@@ -514,10 +513,10 @@ contract AegisSharesTest is Test {
   function test_AgeSecondsAfterCommencement() public {
     vm.warp(commencement);
     assertEq(shares.ageSeconds(), 0);
-    
+
     vm.warp(commencement + 100);
     assertEq(shares.ageSeconds(), 100);
-    
+
     vm.warp(commencement + 1 days);
     assertEq(shares.ageSeconds(), 1 days);
   }
@@ -571,7 +570,7 @@ contract AegisSharesTest is Test {
   function test_AdditionalDFFDeposit() public {
     // Add more DFF to contract mid-vesting
     vm.warp(commencement + 365 days); // 25%
-    
+
     uint256 additionalDFF = 500_000 * 1e18;
     aegisDFF.mint(address(shares), additionalDFF);
 
@@ -593,19 +592,19 @@ contract AegisSharesTest is Test {
 
   function testFuzz_ClaimAtAnyTime(uint256 timeOffset) public {
     timeOffset = bound(timeOffset, 1, VESTING_DAYS * 1 days); // Start from 1, not 0
-    
+
     vm.warp(commencement + timeOffset);
-    
+
     uint256 aliceShares = shares.balanceOf(alice);
     vm.prank(alice);
     uint256 claimed = shares.claimAegisDff(aliceShares, alice);
 
     // Should always get something after commencement
     assertGt(claimed, 0);
-    
+
     // Should never exceed full vesting amount
     assertLe(claimed, 400_000 * 1e18);
-    
+
     // Shares should be burned
     assertEq(shares.balanceOf(alice), 0);
   }
@@ -613,12 +612,12 @@ contract AegisSharesTest is Test {
   function testFuzz_PartialClaim(uint256 timeOffset, uint256 claimPercent) public {
     timeOffset = bound(timeOffset, 1, VESTING_DAYS * 1 days);
     claimPercent = bound(claimPercent, 1, 100);
-    
+
     vm.warp(commencement + timeOffset);
-    
+
     uint256 aliceShares = shares.balanceOf(alice);
     uint256 claimAmount = (aliceShares * claimPercent) / 100;
-    
+
     vm.prank(alice);
     uint256 claimed = shares.claimAegisDff(claimAmount, alice);
 
