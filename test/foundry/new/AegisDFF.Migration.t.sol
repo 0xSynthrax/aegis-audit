@@ -336,7 +336,9 @@ contract AegisDFFMigrationTest is Base_Test {
   function _swapIntoDfmPosition(uint256 amount) internal {
     PoolSwapTest.TestSettings memory settings = PoolSwapTest.TestSettings({ takeClaims: false, settleUsingBurn: false });
     SwapParams memory params = SwapParams({
-      zeroForOne: false, amountSpecified: -int256(amount), sqrtPriceLimitX96: TickMath.MAX_SQRT_PRICE - 1
+      zeroForOne: false,
+      amountSpecified: -int256(amount),
+      sqrtPriceLimitX96: TickMath.MAX_SQRT_PRICE - 1
     });
     vm.prank(user1);
     swapRouter.swap(poolKey, params, settings, bytes(""));
@@ -402,4 +404,3 @@ contract AegisDFFMigrationTest is Base_Test {
     return tick + (positiveSpacing - remainder);
   }
 }
-

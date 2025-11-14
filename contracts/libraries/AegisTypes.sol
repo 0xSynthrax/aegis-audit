@@ -19,4 +19,3 @@ library AegisTypes {
     uint256 limitId; // Position NFT token ID for limit position
   }
 }
-

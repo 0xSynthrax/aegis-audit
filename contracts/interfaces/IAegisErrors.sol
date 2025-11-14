@@ -48,4 +48,3 @@ interface IAegisErrors {
   error InsufficientLiquidity();
   error TransferFailed();
 }
-

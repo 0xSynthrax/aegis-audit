@@ -115,4 +115,3 @@ contract AegisDFFComprehensiveRebalanceTest is AegisDFFRebalanceFlowTest {
     assertGt(shareSnapshots[LOOP_ITERATIONS - 1], shareSnapshots[0], "Engine shares should grow over time");
   }
 }
-

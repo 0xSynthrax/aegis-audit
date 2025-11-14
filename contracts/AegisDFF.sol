@@ -40,11 +40,7 @@ import { AegisDFFTwapGuard } from "./libraries/AegisDFFTwapGuard.sol";
 import { IUniversalRouter } from "./interfaces/external/IUniversalRouter.sol";
 
 import {
-  MAX_BPS,
-  POSITIONS_FEE_BPS,
-  OTHER_FEE_BPS,
-  MAX_TWAP_PERIOD,
-  MAX_TICK_DEVIATION
+  MAX_BPS, POSITIONS_FEE_BPS, OTHER_FEE_BPS, MAX_TWAP_PERIOD, MAX_TICK_DEVIATION
 } from "./libraries/Constants.sol";
 
 /// @title AegisDFF

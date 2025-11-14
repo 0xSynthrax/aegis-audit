@@ -242,7 +242,9 @@ contract AegisDFFSlippageProtectionTest is Base_Test {
   function _swapIntoDfmPosition(uint256 amount) internal {
     PoolSwapTest.TestSettings memory settings = PoolSwapTest.TestSettings({ takeClaims: false, settleUsingBurn: false });
     SwapParams memory params = SwapParams({
-      zeroForOne: false, amountSpecified: -int256(amount), sqrtPriceLimitX96: TickMath.MAX_SQRT_PRICE - 1
+      zeroForOne: false,
+      amountSpecified: -int256(amount),
+      sqrtPriceLimitX96: TickMath.MAX_SQRT_PRICE - 1
     });
     vm.prank(user1);
     swapRouter.swap(dfmKey, params, settings, bytes(""));
@@ -251,7 +253,9 @@ contract AegisDFFSlippageProtectionTest is Base_Test {
   function _swapIntoEnginePosition(uint256 amount) internal {
     PoolSwapTest.TestSettings memory settings = PoolSwapTest.TestSettings({ takeClaims: false, settleUsingBurn: false });
     SwapParams memory params = SwapParams({
-      zeroForOne: false, amountSpecified: -int256(amount), sqrtPriceLimitX96: TickMath.MAX_SQRT_PRICE - 1
+      zeroForOne: false,
+      amountSpecified: -int256(amount),
+      sqrtPriceLimitX96: TickMath.MAX_SQRT_PRICE - 1
     });
     vm.prank(user1);
     swapRouter.swap(engineKey, params, settings, bytes(""));
@@ -697,4 +701,3 @@ contract AegisDFFSlippageProtectionTest is Base_Test {
     assertApproxEqRel(actualBlue, targetAmount, 5e15, "Should be within 0.5% of target with 150 iterations");
   }
 }
-

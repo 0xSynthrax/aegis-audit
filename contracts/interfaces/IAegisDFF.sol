@@ -389,4 +389,3 @@ interface IAegisDFF {
   /// @return shares Number of shares burned to satisfy the withdrawal.
   function withdraw(uint256 assets, address receiver, address owner) external returns (uint256 shares);
 }
-

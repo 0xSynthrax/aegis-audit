@@ -415,9 +415,8 @@ library AegisDFFPositionLib {
       uint256 amount0Desired = agIsToken0 ? agBudget : otherBudget;
       uint256 amount1Desired = agIsToken0 ? otherBudget : agBudget;
 
-      uint128 liquidityDelta = LiquidityAmounts.getLiquidityForAmounts(
-        ctx.sqrtPriceX96, sqrtLower, sqrtUpper, amount0Desired, amount1Desired
-      );
+      uint128 liquidityDelta =
+        LiquidityAmounts.getLiquidityForAmounts(ctx.sqrtPriceX96, sqrtLower, sqrtUpper, amount0Desired, amount1Desired);
 
       if (liquidityDelta > 0) {
         (uint256 agSpent, uint256 otherSpent) = _executeEngineDeposit(
@@ -856,4 +855,3 @@ library AegisDFFPositionLib {
     aegisRouter.execute(batches, block.timestamp + 1);
   }
 }
-

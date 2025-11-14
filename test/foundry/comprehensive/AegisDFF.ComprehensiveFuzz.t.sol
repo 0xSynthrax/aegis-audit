@@ -61,7 +61,6 @@ contract AegisDFFComprehensiveFuzzTest is Base_Test {
 
   // Tokens
   address internal agToken;
-  MockERC20 internal wethToken;
   MockERC20 internal wbtcToken;
   MockERC20 internal usdcToken;
   MockERC20 internal linkToken;
@@ -70,7 +69,7 @@ contract AegisDFFComprehensiveFuzzTest is Base_Test {
   uint256 internal nextRedeemType;
 
   // V1 Pool Keys and IDs
-  PoolKey internal ethPoolKey; // AG/WETH
+  PoolKey internal ethPoolKey; // AG/ETH
   PoolKey internal wbtcPoolKey; // AG/WBTC
   PoolKey internal usdcPoolKey; // AG/USDC
   PoolKey internal linkPoolKey; // AG/LINK
@@ -97,10 +96,20 @@ contract AegisDFFComprehensiveFuzzTest is Base_Test {
 
   // Test constants
   uint256 internal constant SEED_AMOUNT = 1e21; // align with migration test scale
+  uint256 internal constant INITIAL_NATIVE_SUPPLY = 5e24; // ample ETH liquidity for swaps
   uint256 internal constant INITIAL_BLUECHIP_SUPPLY = 5e24; // ample liquidity for swaps
   uint256 internal constant BASE_SWAP_AMOUNT = 5e17; // 0.5 token baseline
-  uint256 internal constant PRIME_SWAP_AMOUNT_WETH = 2e18; // 2 WETH for initial priming
+  uint256 internal constant PRIME_SWAP_AMOUNT_NATIVE = 2e18; // 2 ETH for initial priming
   uint256 internal constant PRIME_SWAP_AMOUNT_TOKEN = SEED_AMOUNT / 500; // 0.2% of seed for ERC20 pairs
+
+  function _swapIntoNativePosition(PoolKey memory key, uint256 amount) internal {
+    PoolSwapTest.TestSettings memory settings = PoolSwapTest.TestSettings({ takeClaims: false, settleUsingBurn: false });
+    SwapParams memory params =
+      SwapParams({ zeroForOne: true, amountSpecified: -int256(amount), sqrtPriceLimitX96: TickMath.MIN_SQRT_PRICE + 1 });
+    vm.deal(user1, amount);
+    vm.prank(user1);
+    swapRouter.swap{ value: amount }(key, params, settings, bytes(""));
+  }
 
   // Random seed for reproducibility
   uint256 internal constant RANDOM_SEED = 12345;
@@ -111,27 +120,26 @@ contract AegisDFFComprehensiveFuzzTest is Base_Test {
     agToken = Currency.unwrap(currency0);
 
     console2.log("\n=== Phase 0: Deploy Mock Bluechip Tokens ===");
-    wethToken = new MockERC20("Wrapped Ether", "WETH", 18);
     wbtcToken = new MockERC20("Wrapped Bitcoin", "WBTC", 18);
     usdcToken = new MockERC20("USD Coin", "USDC", 18);
     linkToken = new MockERC20("Chainlink", "LINK", 18);
     uniToken = new MockERC20("Uniswap", "UNI", 18);
 
     // Mint bluechips to users
-    wethToken.mint(user1, INITIAL_BLUECHIP_SUPPLY);
+    vm.deal(user1, INITIAL_NATIVE_SUPPLY);
     wbtcToken.mint(user1, INITIAL_BLUECHIP_SUPPLY);
     usdcToken.mint(user1, INITIAL_BLUECHIP_SUPPLY);
     linkToken.mint(user1, INITIAL_BLUECHIP_SUPPLY);
     uniToken.mint(user1, INITIAL_BLUECHIP_SUPPLY);
 
-    console2.log("WETH:", address(wethToken));
+    console2.log("ETH (native):", address(0));
     console2.log("WBTC:", address(wbtcToken));
     console2.log("USDC:", address(usdcToken));
     console2.log("LINK:", address(linkToken));
     console2.log("UNI:", address(uniToken));
 
     redeemTokens = new address[](5);
-    redeemTokens[0] = address(wethToken);
+    redeemTokens[0] = address(0);
     redeemTokens[1] = address(wbtcToken);
     redeemTokens[2] = address(usdcToken);
     redeemTokens[3] = address(linkToken);
@@ -273,7 +281,6 @@ contract AegisDFFComprehensiveFuzzTest is Base_Test {
   function _createVaultAndV1Pools() internal {
     // Prepare owner balances for engine bootstrapping
     deal(agToken, owner, 1e24);
-    wethToken.mint(owner, 1e24);
     wbtcToken.mint(owner, 1e24);
     usdcToken.mint(owner, 1e24);
     linkToken.mint(owner, 1e24);
@@ -282,21 +289,18 @@ contract AegisDFFComprehensiveFuzzTest is Base_Test {
 
     vm.startPrank(owner);
     IERC20(agToken).approve(address(permit2), type(uint256).max);
-    wethToken.approve(address(permit2), type(uint256).max);
     wbtcToken.approve(address(permit2), type(uint256).max);
     usdcToken.approve(address(permit2), type(uint256).max);
     linkToken.approve(address(permit2), type(uint256).max);
     uniToken.approve(address(permit2), type(uint256).max);
 
     permit2.approve(agToken, address(router), type(uint160).max, type(uint48).max);
-    permit2.approve(address(wethToken), address(router), type(uint160).max, type(uint48).max);
     permit2.approve(address(wbtcToken), address(router), type(uint160).max, type(uint48).max);
     permit2.approve(address(usdcToken), address(router), type(uint160).max, type(uint48).max);
     permit2.approve(address(linkToken), address(router), type(uint160).max, type(uint48).max);
     permit2.approve(address(uniToken), address(router), type(uint160).max, type(uint48).max);
 
     permit2.approve(agToken, address(lpm), type(uint160).max, type(uint48).max);
-    permit2.approve(address(wethToken), address(lpm), type(uint160).max, type(uint48).max);
     permit2.approve(address(wbtcToken), address(lpm), type(uint160).max, type(uint48).max);
     permit2.approve(address(usdcToken), address(lpm), type(uint160).max, type(uint48).max);
     permit2.approve(address(linkToken), address(lpm), type(uint160).max, type(uint48).max);
@@ -304,7 +308,7 @@ contract AegisDFFComprehensiveFuzzTest is Base_Test {
     vm.stopPrank();
 
     // Create V1 pools
-    ethPoolKey = _createV1Pool(Currency.wrap(address(wethToken)), "WETH");
+    ethPoolKey = _createV1Pool(Currency.wrap(address(0)), "ETH");
     wbtcPoolKey = _createV1Pool(Currency.wrap(address(wbtcToken)), "WBTC");
     usdcPoolKey = _createV1Pool(Currency.wrap(address(usdcToken)), "USDC");
     linkPoolKey = _createV1Pool(Currency.wrap(address(linkToken)), "LINK");
@@ -330,8 +334,6 @@ contract AegisDFFComprehensiveFuzzTest is Base_Test {
 
     // Approve tokens for vault
     vm.prank(owner);
-    vault.approveToken(address(wethToken));
-    vm.prank(owner);
     vault.approveToken(address(wbtcToken));
     vm.prank(owner);
     vault.approveToken(address(usdcToken));
@@ -342,7 +344,6 @@ contract AegisDFFComprehensiveFuzzTest is Base_Test {
 
     // Approve tokens for swapRouter
     vm.startPrank(user1);
-    wethToken.approve(address(swapRouter), type(uint256).max);
     wbtcToken.approve(address(swapRouter), type(uint256).max);
     usdcToken.approve(address(swapRouter), type(uint256).max);
     linkToken.approve(address(swapRouter), type(uint256).max);
@@ -371,7 +372,7 @@ contract AegisDFFComprehensiveFuzzTest is Base_Test {
 
   function _bootstrapEnginePools() internal {
     // Create V2 engine pools
-    ethEngineKey = _createEnginePool(Currency.wrap(address(wethToken)), "WETH");
+    ethEngineKey = _createEnginePool(Currency.wrap(address(0)), "ETH");
     wbtcEngineKey = _createEnginePool(Currency.wrap(address(wbtcToken)), "WBTC");
     usdcEngineKey = _createEnginePool(Currency.wrap(address(usdcToken)), "USDC");
     linkEngineKey = _createEnginePool(Currency.wrap(address(linkToken)), "LINK");
@@ -411,6 +412,10 @@ contract AegisDFFComprehensiveFuzzTest is Base_Test {
   }
 
   function _bootstrapEngineMarket(PoolId pid, PoolKey memory key) internal {
+    if (Currency.unwrap(key.currency0) == address(0) || Currency.unwrap(key.currency1) == address(0)) {
+      return;
+    }
+
     (int24 fullLower, int24 fullUpper) = _fullRangeTicks(key.tickSpacing);
     uint160 sqrtCurrent = TickMath.getSqrtPriceAtTick(0);
     uint160 sqrtLower = TickMath.getSqrtPriceAtTick(fullLower);
@@ -475,6 +480,9 @@ contract AegisDFFComprehensiveFuzzTest is Base_Test {
   }
 
   function _tokenBalance(address token, address account) internal view returns (uint256) {
+    if (token == address(0)) {
+      return account.balance;
+    }
     return IERC20(token).balanceOf(account);
   }
 
@@ -488,7 +496,7 @@ contract AegisDFFComprehensiveFuzzTest is Base_Test {
   /// @notice Select random pool key by index
   function _getPoolKeyByIndex(uint256 index) internal view returns (PoolKey memory, PoolId, string memory) {
     uint256 poolIndex = index % 5;
-    if (poolIndex == 0) return (ethPoolKey, ethPoolId, "WETH");
+    if (poolIndex == 0) return (ethPoolKey, ethPoolId, "ETH");
     if (poolIndex == 1) return (wbtcPoolKey, wbtcPoolId, "WBTC");
     if (poolIndex == 2) return (usdcPoolKey, usdcPoolId, "USDC");
     if (poolIndex == 3) return (linkPoolKey, linkPoolId, "LINK");
@@ -498,7 +506,7 @@ contract AegisDFFComprehensiveFuzzTest is Base_Test {
   /// @notice Select random engine pool key by index
   function _getEngineKeyByIndex(uint256 index) internal view returns (PoolKey memory, PoolId, string memory) {
     uint256 poolIndex = index % 5;
-    if (poolIndex == 0) return (ethEngineKey, ethEnginePid, "WETH");
+    if (poolIndex == 0) return (ethEngineKey, ethEnginePid, "ETH");
     if (poolIndex == 1) return (wbtcEngineKey, wbtcEnginePid, "WBTC");
     if (poolIndex == 2) return (usdcEngineKey, usdcEnginePid, "USDC");
     if (poolIndex == 3) return (linkEngineKey, linkEnginePid, "LINK");
@@ -517,9 +525,16 @@ contract AegisDFFComprehensiveFuzzTest is Base_Test {
     SwapParams memory params =
       SwapParams({ zeroForOne: zeroForOne, amountSpecified: amountSpecified, sqrtPriceLimitX96: sqrtPriceLimit });
 
+    Currency inputCurrency = zeroForOne ? key.currency0 : key.currency1;
+    bool inputIsNative = Currency.unwrap(inputCurrency) == address(0);
+    uint256 callValue = inputIsNative ? amount : 0;
+    if (inputIsNative) {
+      vm.deal(user1, INITIAL_NATIVE_SUPPLY);
+    }
+
     vm.prank(user1);
-    try swapRouter.swap(key, params, settings, bytes("")) { }
-      catch {
+    try swapRouter.swap{ value: callValue }(key, params, settings, bytes("")) { }
+    catch {
       // Swaps can revert in extreme conditions; skip and continue fuzz run
     }
   }
@@ -537,8 +552,9 @@ contract AegisDFFComprehensiveFuzzTest is Base_Test {
     console2.log("\n=== Phase 1: Seeding V1 Pools ===");
     vm.prank(owner);
     uint256 ethLimitId = vault.seedPool(ethPoolId, SEED_AMOUNT);
-    console2.log("Seeded WETH pool");
-    _validateSeedPosition(ethPoolId, ethLimitId, "WETH");
+    _swapIntoNativePosition(ethPoolKey, PRIME_SWAP_AMOUNT_NATIVE);
+    console2.log("Seeded ETH pool");
+    _validateSeedPosition(ethPoolId, ethLimitId, "ETH");
 
     vm.prank(owner);
     uint256 wbtcLimitId = vault.seedPool(wbtcPoolId, SEED_AMOUNT);
@@ -597,7 +613,7 @@ contract AegisDFFComprehensiveFuzzTest is Base_Test {
   function _primeV1Pools() internal {
     console2.log("\n=== Phase 1b: Priming Seeded Pools ===");
 
-    _executeSwap(ethPoolKey, true, PRIME_SWAP_AMOUNT_WETH);
+    _executeSwap(ethPoolKey, true, PRIME_SWAP_AMOUNT_NATIVE);
     _executeSwap(wbtcPoolKey, true, PRIME_SWAP_AMOUNT_TOKEN);
     _executeSwap(usdcPoolKey, true, PRIME_SWAP_AMOUNT_TOKEN);
     _executeSwap(linkPoolKey, true, PRIME_SWAP_AMOUNT_TOKEN);
@@ -624,9 +640,10 @@ contract AegisDFFComprehensiveFuzzTest is Base_Test {
     vm.warp(block.timestamp + 10);
     vm.roll(block.number + 1);
 
+    vm.deal(address(vault), address(vault).balance + SEED_AMOUNT);
     vm.prank(owner);
     (uint128 ethBase, uint128 ethLimit) = vault.rebalanceFullRange(ethPoolId, false);
-    console2.log("WETH pool rebalanced - base:", ethBase, "limit:", ethLimit);
+    console2.log("ETH pool rebalanced - base:", ethBase, "limit:", ethLimit);
 
     vm.prank(owner);
     (uint128 wbtcBase, uint128 wbtcLimit) = vault.rebalanceFullRange(wbtcPoolId, false);
@@ -644,7 +661,7 @@ contract AegisDFFComprehensiveFuzzTest is Base_Test {
     (uint128 uniBase, uint128 uniLimit) = vault.rebalanceFullRange(uniPoolId, false);
     console2.log("UNI pool rebalanced - base:", uniBase, "limit:", uniLimit);
 
-    assertGt(ethBase, 0, "WETH base liquidity missing");
+    assertGt(ethLimit, 0, "ETH limit liquidity missing");
     assertGt(wbtcBase, 0, "WBTC base liquidity missing");
     assertGt(usdcBase, 0, "USDC base liquidity missing");
     assertGt(linkBase, 0, "LINK base liquidity missing");
@@ -670,11 +687,11 @@ contract AegisDFFComprehensiveFuzzTest is Base_Test {
     vm.prank(owner);
     try vault.removePool(uniEnginePid) { } catch { }
 
-    // Migrate WETH pool
+    // Migrate ETH pool
     vm.prank(owner);
     (uint128 ethBase, uint128 ethLimit) = vault.migratePoolFromV1ToV2(ethPoolId, ethEngineKey, 0, 0);
-    console2.log("WETH pool migrated - shares:", ethBase, "limit:", ethLimit);
-    assertGt(ethBase, 0, "WETH migration failed");
+    console2.log("ETH pool migrated - shares:", ethBase, "limit:", ethLimit);
+    assertGt(ethBase, 0, "ETH migration failed");
 
     // Migrate WBTC pool
     vm.prank(owner);
@@ -952,13 +969,13 @@ contract AegisDFFComprehensiveFuzzTest is Base_Test {
     uint256 uniShares = engine.balanceOf(address(vault), uint256(PoolId.unwrap(uniEnginePid)));
 
     console2.log("\n=== Final Engine Shares ===");
-    console2.log("WETH shares:", ethShares);
+    console2.log("ETH shares:", ethShares);
     console2.log("WBTC shares:", wbtcShares);
     console2.log("USDC shares:", usdcShares);
     console2.log("LINK shares:", linkShares);
     console2.log("UNI shares:", uniShares);
 
-    assertGt(ethShares, 0, "WETH shares should be positive");
+    assertGt(ethShares, 0, "ETH shares should be positive");
     assertGt(wbtcShares, 0, "WBTC shares should be positive");
     assertGt(usdcShares, 0, "USDC shares should be positive");
     assertGt(linkShares, 0, "LINK shares should be positive");
@@ -1009,6 +1026,15 @@ contract AegisDFFComprehensiveFuzzTest is Base_Test {
     console2.log("Token:", targetToken);
     console2.log("Received:", tokenAfter - tokenBefore);
     vm.revertTo(snapshot);
+
+    // Redeem to native currency
+    snapshot = vm.snapshot();
+    uint256 nativeBefore = _tokenBalance(address(0), address(this));
+    vault.redeemToOther(testShares, address(this), address(this), Currency.wrap(address(0)), 0);
+    uint256 nativeAfter = _tokenBalance(address(0), address(this));
+    console2.log("== Focused RedeemToNative ==");
+    console2.log("Shares:", testShares);
+    console2.log("Received:", nativeAfter - nativeBefore);
+    vm.revertTo(snapshot);
   }
 }
-

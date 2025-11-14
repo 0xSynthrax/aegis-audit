@@ -225,4 +225,3 @@ interface IAegisShares {
     view
     returns (uint256 sharesBalance, uint256 claimable, uint256 uponCompletion);
 }
-

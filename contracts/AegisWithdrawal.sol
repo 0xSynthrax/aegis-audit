@@ -85,14 +85,13 @@ contract AegisWithdrawal is ReentrancyGuard, Ownable {
   function emergencyWithdraw(address token, address to, uint256 amount) external onlyOwner {
     if (token == address(0)) revert NullAddress();
     if (to == address(0)) revert NullAddress();
-    
+
     uint256 balance = IERC20(token).balanceOf(address(this));
     uint256 withdrawAmount = amount == 0 ? balance : amount;
     if (withdrawAmount > balance) revert();
     IERC20(token).safeTransfer(to, withdrawAmount);
   }
 
-  
   /// @notice Internal function to transfer shares from owner, burn them, and claim DFF
   /// @param owner The address that owns the shares
   /// @param shareAmount The amount of shares to burn
@@ -103,6 +102,4 @@ contract AegisWithdrawal is ReentrancyGuard, Ownable {
     dffClaimed = aegisShares.claimAegisDff(shareAmount, address(this));
     if (dffClaimed == 0) revert NoDffClaimed();
   }
-
 }
-

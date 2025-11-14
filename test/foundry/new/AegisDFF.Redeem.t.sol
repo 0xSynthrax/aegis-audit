@@ -832,14 +832,18 @@ contract AegisDFFRedemptionFlowTest is Base_Test {
     // Owner can recover residual DFF via emergencyWithdraw
     // Helper owner is the test contract (address(this)) since it deploys the helper
     uint256 halfResidual = residual / 2;
-    
+
     // First withdraw half using specific amount
     vm.prank(helper.owner());
     helper.emergencyWithdraw(address(vault), owner, halfResidual);
-    
-    assertEq(IERC20(address(vault)).balanceOf(address(helper)), residual - halfResidual, "helper should have half residual remaining");
+
+    assertEq(
+      IERC20(address(vault)).balanceOf(address(helper)),
+      residual - halfResidual,
+      "helper should have half residual remaining"
+    );
     assertEq(vault.balanceOf(owner), ownerDffBefore - residual + halfResidual, "owner should have half back");
-    
+
     // Then withdraw remaining balance using 0 (full balance)
     vm.prank(helper.owner());
     helper.emergencyWithdraw(address(vault), owner, 0); // 0 = full balance
@@ -1053,7 +1057,9 @@ contract AegisDFFRedemptionFlowTest is Base_Test {
   function _swapIntoDfmPosition(uint256 amount) internal {
     PoolSwapTest.TestSettings memory settings = PoolSwapTest.TestSettings({ takeClaims: false, settleUsingBurn: false });
     SwapParams memory params = SwapParams({
-      zeroForOne: false, amountSpecified: -int256(amount), sqrtPriceLimitX96: TickMath.MAX_SQRT_PRICE - 1
+      zeroForOne: false,
+      amountSpecified: -int256(amount),
+      sqrtPriceLimitX96: TickMath.MAX_SQRT_PRICE - 1
     });
     vm.prank(user1);
     swapRouter.swap(dfmKey, params, settings, bytes(""));
@@ -1062,7 +1068,9 @@ contract AegisDFFRedemptionFlowTest is Base_Test {
   function _swapIntoEnginePosition(uint256 amount) internal {
     PoolSwapTest.TestSettings memory settings = PoolSwapTest.TestSettings({ takeClaims: false, settleUsingBurn: false });
     SwapParams memory params = SwapParams({
-      zeroForOne: false, amountSpecified: -int256(amount), sqrtPriceLimitX96: TickMath.MAX_SQRT_PRICE - 1
+      zeroForOne: false,
+      amountSpecified: -int256(amount),
+      sqrtPriceLimitX96: TickMath.MAX_SQRT_PRICE - 1
     });
     vm.prank(user1);
     swapRouter.swap(engineKey, params, settings, bytes(""));
@@ -1070,9 +1078,8 @@ contract AegisDFFRedemptionFlowTest is Base_Test {
 
   function _swapIntoNativePosition(PoolKey memory key, uint256 amount) internal {
     PoolSwapTest.TestSettings memory settings = PoolSwapTest.TestSettings({ takeClaims: false, settleUsingBurn: false });
-    SwapParams memory params = SwapParams({
-      zeroForOne: true, amountSpecified: -int256(amount), sqrtPriceLimitX96: TickMath.MIN_SQRT_PRICE + 1
-    });
+    SwapParams memory params =
+      SwapParams({ zeroForOne: true, amountSpecified: -int256(amount), sqrtPriceLimitX96: TickMath.MIN_SQRT_PRICE + 1 });
     vm.deal(user1, amount);
     vm.prank(user1);
     swapRouter.swap{ value: amount }(key, params, settings, bytes(""));

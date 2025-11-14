@@ -51,7 +51,7 @@ contract AegisSharesTest is Test {
     shares.transfer(alice, 4_000_000 * 1e18); // 40%
     shares.transfer(bob, 3_000_000 * 1e18); // 30%
     shares.transfer(carol, 2_000_000 * 1e18); // 20%
-    // Owner keeps 1_000_000 (10%)
+      // Owner keeps 1_000_000 (10%)
   }
 
   /*//////////////////////////////////////////////////////////////
@@ -625,4 +625,3 @@ contract AegisSharesTest is Test {
     assertEq(shares.balanceOf(alice), aliceShares - claimAmount);
   }
 }
-
