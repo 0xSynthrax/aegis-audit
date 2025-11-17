@@ -15,7 +15,8 @@ cache_path = "cache_forge"
 forge_version = ">=1.4.4"
 
 # Solidity compiler settings
-optimizer = false
+optimizer = true
+optimizer_runs = 100
 bytecode_hash = "none"  # Must match hardhat.config.ts for cross-tool compatibility
 via_ir = true
 
@@ -33,8 +34,8 @@ gas_reports = ["*"]
 
 [profile.production]
 optimizer = true
-optimizer_runs = 1
-test = "tests" # NOTE: this isn't the actual directory to any tests, we just have this here to avoid the long compilation time of the test contracts
+optimizer_runs = 100
+test = "test/foundry" # Limit production profile to the comprehensive fuzz test for faster builds
 viaIR = true # compile viaIR to get AE below 24kB size limit for prod
 
 # Soldeer configuration
@@ -69,7 +70,7 @@ forge-std = "1.10.0"
 v4-core = { version = "main", git = "https://github.com/Uniswap/v4-core.git", branch = "main" }
 v4-periphery = { version = "main", git = "https://github.com/Uniswap/v4-periphery.git", branch = "main" }
 aegis-dfm = { version = "1.0.0", git = "https://github.com/labs-solo/AEGIS_DFM.git", branch = "use-soldeer" }
-"@solo-labs/aegis-engine" = { version = "1.0.0", git = "https://github.com/labs-solo/aegis-engine.git", branch = "main" }
+"@solo-labs/aegis-engine" = { version = "1.0.0", git = "https://github.com/labs-solo/aegis-engine.git", branch = "further-improvements" }
 solmate = { version = "main", git = "https://github.com/transmissions11/solmate.git", branch = "main" }
 permit2 = { version = "main", git = "https://github.com/Uniswap/permit2.git", branch = "main" }
 "@uniswap/universal-router" = { version = "main", git = "https://github.com/Uniswap/universal-router.git", branch = "main" }
