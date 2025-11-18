@@ -2,6 +2,7 @@
 pragma solidity ^0.8.25;
 
 import { PoolId } from "@uniswap/v4-core/src/types/PoolId.sol";
+import { PoolKey } from "@uniswap/v4-core/src/types/PoolKey.sol";
 import { IPoolManager } from "@uniswap/v4-core/src/interfaces/IPoolManager.sol";
 import { StateLibrary } from "@uniswap/v4-core/src/libraries/StateLibrary.sol";
 
@@ -104,23 +105,6 @@ library AegisDFFTwapGuard {
     _validateTwapDeviation(auxTwap, spotTick, redeemTwapMaxTicks);
   }
 
-  /// @dev Retrieves a single TWAP tick from the appropriate oracle for the pool
-  function _getSingleTwap(AegisTypes.PoolData storage slot, uint32 twapPeriod) private view returns (int24 twapTick) {
-    if (slot.variant == AegisTypes.HookVariant.V1) {
-      // V1 pools use TruncGeoOracleMulti
-      TruncGeoOracleMulti oracle = ISpot(address(slot.key.hooks)).truncGeoOracle();
-      if (address(oracle) == address(0)) revert IAegisErrors.OracleMissing();
-      (twapTick,) = oracle.consult(slot.key, twapPeriod);
-    } else if (slot.variant == AegisTypes.HookVariant.V2) {
-      // V2 pools use OracleManager
-      IOracleManager oracleManager = IAegisHook(address(slot.key.hooks)).ORACLE_MANAGER();
-      if (address(oracleManager) == address(0)) revert IAegisErrors.OracleMissing();
-      (twapTick,) = oracleManager.consult(slot.key, uint32(twapPeriod));
-    } else {
-      revert IAegisErrors.InvalidHookVariant();
-    }
-  }
-
   /// @dev Retrieves dual TWAP ticks from the appropriate oracle for the pool
   function _getDualTwaps(uint32 redeemTwapPeriod, uint32 redeemAuxTwapPeriod, AegisTypes.PoolData storage slot)
     private
@@ -140,8 +124,8 @@ library AegisDFFTwapGuard {
       IOracleManager oracleManager = IAegisHook(address(slot.key.hooks)).ORACLE_MANAGER();
       if (address(oracleManager) == address(0)) return (0, 0, false);
 
-      (redeemTwap,) = oracleManager.consult(slot.key, redeemTwapPeriod);
-      (auxTwap,) = oracleManager.consult(slot.key, redeemAuxTwapPeriod);
+      (redeemTwap,) = oracleManager.consult(slot.key.toId(), redeemTwapPeriod);
+      (auxTwap,) = oracleManager.consult(slot.key.toId(), redeemAuxTwapPeriod);
       return (redeemTwap, auxTwap, true);
     }
 
