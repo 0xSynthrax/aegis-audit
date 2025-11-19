@@ -21,7 +21,7 @@ rev = "v0.0.245"
 name = "@solo-labs/aegis-engine"
 version = "1.0.0"
 git = "https://github.com/labs-solo/aegis-engine.git"
-rev = "a846faad1a18c646d0ee6b1a7d0316bee31c2853"
+rev = "dbc181c589acc3f8fc393d770aaae3b2df28afb0"
 
 [[dependencies]]
 name = "@uniswap/universal-router"
