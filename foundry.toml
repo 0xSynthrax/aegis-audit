@@ -70,7 +70,7 @@ forge-std = "1.10.0"
 v4-core = { version = "main", git = "https://github.com/Uniswap/v4-core.git", branch = "main" }
 v4-periphery = { version = "main", git = "https://github.com/Uniswap/v4-periphery.git", branch = "main" }
 aegis-dfm = { version = "1.0.0", git = "https://github.com/labs-solo/AEGIS_DFM.git", branch = "use-soldeer" }
-"@solo-labs/aegis-engine" = { version = "1.0.0", git = "https://github.com/labs-solo/aegis-engine.git", branch = "further-improvements" }
+"@solo-labs/aegis-engine" = { version = "1.0.0", git = "https://github.com/labs-solo/aegis-engine.git", branch = "main" }
 solmate = { version = "main", git = "https://github.com/transmissions11/solmate.git", branch = "main" }
 permit2 = { version = "main", git = "https://github.com/Uniswap/permit2.git", branch = "main" }
 "@uniswap/universal-router" = { version = "main", git = "https://github.com/Uniswap/universal-router.git", branch = "main" }
