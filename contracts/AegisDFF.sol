@@ -303,6 +303,10 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
     Currency currency1 = key.currency1;
     if (!(currency0 == assetCurrency) && !(currency1 == assetCurrency)) revert PoolMissingAsset();
 
+    // Ensure the non-AG token is not already used in another pool
+    if (!(currency0 == assetCurrency) && _tokenUsedInPools(currency0)) revert TokenInUse();
+    if (!(currency1 == assetCurrency) && _tokenUsedInPools(currency1)) revert TokenInUse();
+
     AegisTypes.HookVariant variant = _hookVariants[key.hooks];
     if (variant == AegisTypes.HookVariant.None) revert HookNotAllowed();
 
