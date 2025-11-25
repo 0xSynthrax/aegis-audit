@@ -9,7 +9,6 @@ import { Math } from "@openzeppelin/contracts/utils/math/Math.sol";
 import { ERC20 } from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
 import { ERC4626 } from "@openzeppelin/contracts/token/ERC20/extensions/ERC4626.sol";
 import { Ownable } from "@openzeppelin/contracts/access/Ownable.sol";
-import { Ownable2Step } from "@openzeppelin/contracts/access/Ownable2Step.sol";
 import { IERC721Receiver } from "@openzeppelin/contracts/token/ERC721/IERC721Receiver.sol";
 import { ReentrancyGuard } from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 
@@ -45,7 +44,7 @@ import {
 
 /// @title AegisDFF
 /// @notice Vault that manages Uniswap v4 positions via PositionManager NFTs
-contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IAegisErrors, IAegisDFF {
+contract AegisDFF is ERC4626, Ownable, ReentrancyGuard, IERC721Receiver, IAegisErrors, IAegisDFF {
   using PoolIdLibrary for PoolKey;
   using CurrencyLibrary for Currency;
   using SafeERC20 for IERC20;
@@ -736,8 +735,29 @@ contract AegisDFF is ERC4626, Ownable2Step, ReentrancyGuard, IERC721Receiver, IA
     revert FunctionDisabled();
   }
 
+
   /// @inheritdoc IAegisDFF
   function mint(uint256 shares, address receiver) public override(ERC4626, IAegisDFF) returns (uint256 assets) {
+    revert FunctionDisabled();
+  }
+
+  /// @inheritdoc IAegisDFF
+  function maxMint(address) public pure override(ERC4626, IAegisDFF) returns (uint256) {
+    revert FunctionDisabled();
+  }
+
+  /// @inheritdoc IAegisDFF
+  function maxDeposit(address) public pure override(ERC4626, IAegisDFF) returns (uint256) {
+    revert FunctionDisabled();
+  }
+  
+  /// @inheritdoc IAegisDFF
+  function previewMint(uint256) public pure override(ERC4626, IAegisDFF) returns (uint256) {
+    revert FunctionDisabled();
+  }
+
+  /// @inheritdoc IAegisDFF
+  function previewDeposit(uint256) public pure override(ERC4626, IAegisDFF) returns (uint256) {
     revert FunctionDisabled();
   }
 

@@ -348,6 +348,26 @@ interface IAegisDFF {
   /// @return assets Amount of assets that would be required (always reverts).
   function mint(uint256 shares, address receiver) external returns (uint256 assets);
 
+  /// @notice ERC4626 maxMint override (permanently disabled; always reverts).
+  /// @param receiver Address that would receive vault shares.
+  /// @return maxShares No return; always reverts.
+  function maxMint(address receiver) external view returns (uint256 maxShares);
+
+  /// @notice ERC4626 maxDeposit override (permanently disabled; always reverts).
+  /// @param receiver Address that would receive vault shares.
+  /// @return maxAssets No return; always reverts.
+  function maxDeposit(address receiver) external view returns (uint256 maxAssets);
+  
+  /// @notice ERC4626 previewDeposit override (permanently disabled; always reverts).
+  /// @param assets Amount of assets to preview deposit for.
+  /// @return shares No return; always reverts.
+  function previewDeposit(uint256 assets) external view returns (uint256 shares);
+
+  /// @notice ERC4626 previewMint override (permanently disabled; always reverts).
+  /// @param shares Amount of shares to preview mint for.
+  /// @return assets No return; always reverts.
+  function previewMint(uint256 shares) external view returns (uint256 assets);
+
   /// @notice Burns shares and returns AG tokens (no fee, TWAP protected).
   /// @dev Converts all withdrawn tokens to AG before transferring to the receiver.
   /// @param shares Vault shares to burn.
