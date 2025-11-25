@@ -219,7 +219,7 @@ contract AegisDFF is ERC4626, Ownable, ReentrancyGuard, IERC721Receiver, IAegisE
   // ---------- Admin ----------
 
   /// @inheritdoc IAegisDFF
-  function approveToken(address token) external onlyOwner {
+  function approveToken(address token) external override onlyOwner {
     // ERC20 approval to Permit2
     IERC20(token).approve(address(PERMIT2), type(uint256).max);
 
@@ -229,6 +229,14 @@ contract AegisDFF is ERC4626, Ownable, ReentrancyGuard, IERC721Receiver, IAegisE
       PERMIT2.approve(token, address(AEGIS_ROUTER), type(uint160).max, type(uint48).max);
     }
     PERMIT2.approve(token, address(UNIVERSAL_ROUTER), type(uint160).max, type(uint48).max);
+  }
+
+  /// @inheritdoc IAegisDFF
+  function revokeApproval(address token, address spender) external override onlyOwner {
+    if (spender == address(0)) revert NullAddress();
+
+    IERC20(token).approve(spender, 0);
+    PERMIT2.approve(token, spender, 0, 0);
   }
 
   /// @inheritdoc IAegisDFF

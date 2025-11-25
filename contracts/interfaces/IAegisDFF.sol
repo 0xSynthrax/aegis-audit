@@ -216,6 +216,11 @@ interface IAegisDFF {
   /// @param token The ERC20 token to approve.
   function approveToken(address token) external;
 
+  /// @notice Revokes both ERC20 and Permit2 allowances for a token (owner only).
+  /// @param token The ERC20 token whose approvals should be cleared.
+  /// @param spender Address whose allowance should be revoked.
+  function revokeApproval(address token, address spender) external;
+
   /// @notice Sets the Aegis Router address (owner only).
   /// @dev Must be set before V2 hooks can be added. Can be set after deployment.
   ///      Automatically initializes engine operator permissions if engine is available.
