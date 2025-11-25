@@ -221,34 +221,6 @@ library AegisDFFPositionLib {
     _decreasePosition(positionManager, slot.key, tokenId, liquidity, 0, 0, true);
   }
 
-  /// @notice Increases liquidity in an existing position
-  /// @param positionManager The PositionManager contract
-  /// @param poolKey The pool key
-  /// @param tokenId The NFT tokenId
-  /// @param liquidity The amount of liquidity to add
-  /// @param amount0Max Maximum amount of token0
-  /// @param amount1Max Maximum amount of token1
-  function increaseLiquidity(
-    IPositionManager positionManager,
-    PoolKey memory poolKey,
-    uint256 tokenId,
-    uint256 liquidity,
-    uint128 amount0Max,
-    uint128 amount1Max
-  ) internal {
-    bytes memory actions = new bytes(3);
-    actions[0] = bytes1(uint8(Actions.INCREASE_LIQUIDITY));
-    actions[1] = bytes1(uint8(Actions.CLOSE_CURRENCY));
-    actions[2] = bytes1(uint8(Actions.CLOSE_CURRENCY));
-
-    bytes[] memory params = new bytes[](3);
-    params[0] = abi.encode(tokenId, liquidity, amount0Max, amount1Max, bytes(""));
-    params[1] = abi.encode(poolKey.currency0);
-    params[2] = abi.encode(poolKey.currency1);
-
-    positionManager.modifyLiquidities(abi.encode(actions, params), block.timestamp);
-  }
-
   /// @notice Collects fees from a position without changing liquidity
   /// @param positionManager The PositionManager contract
   /// @param poolKey The pool key
