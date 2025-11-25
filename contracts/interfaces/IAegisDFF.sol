@@ -107,10 +107,10 @@ interface IAegisDFF {
   function POSITION_MANAGER() external view returns (IPositionManager);
 
   /// @notice Aegis router used to execute engine operations.
-  function AEGIS_ROUTER() external view returns (IAegisRouterV1);
+  function aegisRouter() external view returns (IAegisRouterV1);
 
   /// @notice Aegis engine used for V2 pools.
-  function AEGIS_ENGINE() external view returns (IAegisEngine);
+  function aegisEngine() external view returns (IAegisEngine);
 
   /// @notice Universal router used for AG conversions.
   function UNIVERSAL_ROUTER() external view returns (IUniversalRouter);

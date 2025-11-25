@@ -54,8 +54,8 @@ contract AegisDFF is ERC4626, Ownable, ReentrancyGuard, IERC721Receiver, IAegisE
   IAllowanceTransfer public immutable override PERMIT2;
   IPoolManager public immutable override POOL_MANAGER;
   IPositionManager public immutable override POSITION_MANAGER;
-  IAegisRouterV1 public override AEGIS_ROUTER;
-  IAegisEngine public override AEGIS_ENGINE;
+  IAegisRouterV1 public override aegisRouter;
+  IAegisEngine public override aegisEngine;
   IUniversalRouter public immutable override UNIVERSAL_ROUTER;
   uint256 public immutable override REBALANCE_START;
 
@@ -163,7 +163,7 @@ contract AegisDFF is ERC4626, Ownable, ReentrancyGuard, IERC721Receiver, IAegisE
     variant = _hookVariants[hook];
     // For V2 hooks, return the stored engine
     if (variant == AegisTypes.HookVariant.V2) {
-      engine = address(AEGIS_ENGINE);
+      engine = address(aegisEngine);
     }
     return (variant, engine);
   }
@@ -180,7 +180,7 @@ contract AegisDFF is ERC4626, Ownable, ReentrancyGuard, IERC721Receiver, IAegisE
 
     // For V2 pools, return the stored engine address
     if (slot.variant == AegisTypes.HookVariant.V2) {
-      engine = address(AEGIS_ENGINE);
+      engine = address(aegisEngine);
     }
 
     return (slot.variant, slot.key, engine, slot.baseId, slot.limitId);
@@ -225,8 +225,8 @@ contract AegisDFF is ERC4626, Ownable, ReentrancyGuard, IERC721Receiver, IAegisE
 
     // Permit2 approvals to all trusted contracts
     PERMIT2.approve(token, address(POSITION_MANAGER), type(uint160).max, type(uint48).max);
-    if (address(AEGIS_ROUTER) != address(0)) {
-      PERMIT2.approve(token, address(AEGIS_ROUTER), type(uint160).max, type(uint48).max);
+    if (address(aegisRouter) != address(0)) {
+      PERMIT2.approve(token, address(aegisRouter), type(uint160).max, type(uint48).max);
     }
     PERMIT2.approve(token, address(UNIVERSAL_ROUTER), type(uint160).max, type(uint48).max);
   }
@@ -242,12 +242,12 @@ contract AegisDFF is ERC4626, Ownable, ReentrancyGuard, IERC721Receiver, IAegisE
   /// @inheritdoc IAegisDFF
   function setAegisRouter(IAegisRouterV1 aegisRouter_) external override onlyOwner {
     if (address(aegisRouter_) == address(0)) revert NullAddress();
-    AEGIS_ROUTER = aegisRouter_;
+    aegisRouter = aegisRouter_;
 
     // Get and store the engine address
     IAegisEngine engine = aegisRouter_.AEGIS_ENGINE();
     if (address(engine) != address(0)) {
-      AEGIS_ENGINE = engine;
+      aegisEngine = engine;
       engine.setOperator(address(aegisRouter_), true);
     }
   }
@@ -284,11 +284,11 @@ contract AegisDFF is ERC4626, Ownable, ReentrancyGuard, IERC721Receiver, IAegisE
       return;
     }
 
-    // Require AEGIS_ROUTER to be set before allowing V2 hooks
-    if (address(AEGIS_ROUTER) == address(0)) revert EngineMissing();
+    // Require router to be set before allowing V2 hooks
+    if (address(aegisRouter) == address(0)) revert EngineMissing();
 
     // Verify the hook has the same engine as our stored engine
-    if (address(AEGIS_ENGINE) != address(IAegisHook(address(hook)).AEGIS_ENGINE())) revert EngineMismatch();
+    if (address(aegisEngine) != address(IAegisHook(address(hook)).AEGIS_ENGINE())) revert EngineMismatch();
 
     _hookVariants[hook] = AegisTypes.HookVariant.V2;
   }
@@ -510,7 +510,7 @@ contract AegisDFF is ERC4626, Ownable, ReentrancyGuard, IERC721Receiver, IAegisE
       POOL_MANAGER,
       POSITION_MANAGER,
       PERMIT2,
-      AEGIS_ROUTER,
+      aegisRouter,
       Currency.wrap(asset()),
       pid,
       slot,
@@ -540,7 +540,7 @@ contract AegisDFF is ERC4626, Ownable, ReentrancyGuard, IERC721Receiver, IAegisE
       POOL_MANAGER,
       POSITION_MANAGER,
       PERMIT2,
-      AEGIS_ROUTER,
+      aegisRouter,
       Currency.wrap(asset()),
       pid,
       slot,
@@ -652,7 +652,7 @@ contract AegisDFF is ERC4626, Ownable, ReentrancyGuard, IERC721Receiver, IAegisE
       POOL_MANAGER,
       POSITION_MANAGER,
       PERMIT2,
-      AEGIS_ROUTER,
+      aegisRouter,
       assetCurrency,
       v2PoolId,
       v2Slot,
@@ -697,7 +697,7 @@ contract AegisDFF is ERC4626, Ownable, ReentrancyGuard, IERC721Receiver, IAegisE
 
     // Withdraw all engine shares if V2 pool
     if (slot.variant == AegisTypes.HookVariant.V2) {
-      AegisDFFPositionLib.withdrawAllEngineShares(AEGIS_ROUTER, AEGIS_ENGINE, slot.key, pid);
+      AegisDFFPositionLib.withdrawAllEngineShares(aegisRouter, aegisEngine, slot.key, pid);
     }
   }
 
@@ -833,7 +833,7 @@ contract AegisDFF is ERC4626, Ownable, ReentrancyGuard, IERC721Receiver, IAegisE
   /// @inheritdoc IAegisDFF
   function totalAssets() public view override(ERC4626, IAegisDFF) returns (uint256) {
     return AegisDFFAssetLib.computeTotalAssets(
-      Currency.wrap(asset()), POOL_MANAGER, POSITION_MANAGER, AEGIS_ENGINE, _poolRegistry
+      Currency.wrap(asset()), POOL_MANAGER, POSITION_MANAGER, aegisEngine, _poolRegistry
     );
   }
 
@@ -930,7 +930,7 @@ contract AegisDFF is ERC4626, Ownable, ReentrancyGuard, IERC721Receiver, IAegisE
     ctx.shares = shares;
     ctx.positionManager = POSITION_MANAGER;
     ctx.poolManager = POOL_MANAGER;
-    ctx.aegisRouter = AEGIS_ROUTER;
+    ctx.aegisRouter = aegisRouter;
     ctx.universalRouter = UNIVERSAL_ROUTER;
     ctx.permit2 = PERMIT2;
     ctx.netBps = netBps;
@@ -1004,7 +1004,7 @@ contract AegisDFF is ERC4626, Ownable, ReentrancyGuard, IERC721Receiver, IAegisE
     // V2 variants need to verify that the vault no longer owns engine shares
     AegisTypes.PoolData storage slot = _poolRegistry.getData(pid);
     if (slot.variant == AegisTypes.HookVariant.V2) {
-      (uint256 shareBalance,) = AegisDFFAssetLib.v2ShareInfo(pid, AEGIS_ENGINE);
+      (uint256 shareBalance,) = AegisDFFAssetLib.v2ShareInfo(pid, aegisEngine);
       if (shareBalance != 0) revert ActivePositions();
     }
 
