@@ -2,7 +2,7 @@
 name = "@ethereum-optimism/optimism"
 version = "develop"
 git = "https://github.com/ethereum-optimism/optimism.git"
-rev = "5b965845530146cff6e0bb3390d4e3fa203925c7"
+rev = "947c82326a09d14af60ffd210e2232efcf938c23"
 
 [[dependencies]]
 name = "@openzeppelin-contracts"
@@ -21,7 +21,7 @@ rev = "v0.0.245"
 name = "@solo-labs/aegis-engine"
 version = "1.0.0"
 git = "https://github.com/labs-solo/aegis-engine.git"
-rev = "c77c506eec7c31ccd5ee822fb2a6e996151cbbba"
+rev = "798a44db08fe65165bb75fa9676ba7e00a2c1290"
 
 [[dependencies]]
 name = "@uniswap/universal-router"
