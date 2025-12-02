@@ -7,9 +7,8 @@ rev = "947c82326a09d14af60ffd210e2232efcf938c23"
 [[dependencies]]
 name = "@openzeppelin-contracts"
 version = "5.3.0"
-url = "https://soldeer-revisions.s3.amazonaws.com/@openzeppelin-contracts/5_3_0_10-04-2025_10:51:50_contracts.zip"
-checksum = "fa2bc3db351137c4d5eb32b738a814a541b78e87fbcbfeca825e189c4c787153"
-integrity = "d69addf252dfe0688dcd893a7821cbee2421f8ce53d95ca0845a59530043cfd1"
+git = "https://github.com/OpenZeppelin/openzeppelin-contracts.git"
+rev = "v5.3.0"
 
 [[dependencies]]
 name = "@solady"
@@ -50,9 +49,8 @@ rev = "689bbddf33b52003ae584b3c0f0f645f8d08728b"
 [[dependencies]]
 name = "forge-std"
 version = "1.10.0"
-url = "https://soldeer-revisions.s3.amazonaws.com/forge-std/1_10_0_02-08-2025_06:50:35_forge-std-1.10.zip"
-checksum = "8cc59e92a7762c170c15f2102c4f3718106dfc78239978fe87c64f316740cc09"
-integrity = "3fd441e2499c5cf04ef9b4126f52150a50dcef9cac1645ff7a955345e947cd04"
+git = "https://github.com/foundry-rs/forge-std.git"
+rev = "v1.10.0"
 
 [[dependencies]]
 name = "permit2"

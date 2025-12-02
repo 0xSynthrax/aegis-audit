@@ -26,16 +26,23 @@ library PoolRegistry {
   error UnknownPool();
   error ActivePositions();
 
+  function _at(bytes32 slot) private pure returns (State storage self) {
+    assembly {
+      self.slot := slot
+    }
+  }
+
   /// @notice Adds a new pool to the registry
-  /// @param self Registry state
+  /// @param slot Storage slot of the registry state
   /// @param key Pool key
   /// @param variant Hook variant for the pool
   /// @return pid Pool ID
   /// @return idx Index in poolIds array
-  function add(State storage self, PoolKey calldata key, AegisTypes.HookVariant variant)
-    internal
+  function add(bytes32 slot, PoolKey calldata key, AegisTypes.HookVariant variant)
+    external
     returns (PoolId pid, uint8 idx)
   {
+    State storage self = _at(slot);
     if (self.poolCount >= MAX_POOLS) revert MaxPoolsExceeded();
 
     pid = key.toId();
@@ -50,10 +57,11 @@ library PoolRegistry {
   }
 
   /// @notice Removes a pool from the registry
-  /// @param self Registry state
+  /// @param slot Storage slot of the registry state
   /// @param pid Pool ID to remove
   /// @return idx Index of removed pool
-  function remove(State storage self, PoolId pid) internal returns (uint8 idx) {
+  function remove(bytes32 slot, PoolId pid) external returns (uint8 idx) {
+    State storage self = _at(slot);
     AegisTypes.PoolData storage data = self.pools[pid];
     if (!data.used) revert UnknownPool();
     if (data.baseId != 0 || data.limitId != 0) revert ActivePositions();

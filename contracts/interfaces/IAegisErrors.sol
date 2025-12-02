@@ -47,4 +47,6 @@ interface IAegisErrors {
   error RedeemAmountTooLarge();
   error InsufficientLiquidity();
   error TransferFailed();
+  error OnlyEmergencyOwner();
+  error UnseededPool();
 }

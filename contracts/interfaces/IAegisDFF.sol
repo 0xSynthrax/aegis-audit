@@ -70,13 +70,8 @@ interface IAegisDFF {
     uint256 amountAg
   );
 
-  /// @notice Emitted when shares are redeemed entirely into AG.
-  event RedeemedAegis(
-    PoolId indexed poolId, address indexed owner, address indexed receiver, uint256 sharesBurned, uint256 amountAg
-  );
-
-  /// @notice Emitted when idle AG is redeemed proportionally for a user.
-  event RedeemIdleShare(address indexed owner, address indexed receiver, uint256 sharesBurned, uint256 agAmount);
+  /// @notice Emitted when shares are redeemed.
+  event Redeemed(address indexed owner, address indexed receiver, uint256 sharesBurned, Currency asset, uint256 amount);
 
   /// @notice Emitted when unrelated tokens are withdrawn from the vault.
   event EmergencyWithdrawal(Currency indexed token, uint256 amount, address indexed to);
@@ -92,6 +87,18 @@ interface IAegisDFF {
 
   /// @notice Emitted when liquidity is migrated from a V1 pool to a V2 pool.
   event PoolMigrated(PoolId indexed v1PoolId, PoolId indexed v2PoolId, uint128 baseLiquidity, uint128 limitLiquidity);
+
+  /// @notice Emitted when TWAP periods are updated.
+  event TwapPeriodsSet(uint32 twapPeriod, uint32 auxTwapPeriod);
+
+  /// @notice Emitted when rebalance TWAP max ticks are updated.
+  event RebalanceTwapMaxTicksSet(uint24 maxTicks);
+
+  /// @notice Emitted when redeem TWAP max ticks are updated.
+  event RedeemTwapMaxTicksSet(uint24 maxTicks);
+
+  /// @notice Emitted when a withdraw completes.
+  event Withdrawn(address indexed owner, address indexed receiver, uint256 sharesBurned, uint256 assetsOut);
 
   // -------------------------------------------------------------------------
   // Constant & immutable getters
@@ -111,6 +118,9 @@ interface IAegisDFF {
 
   /// @notice Aegis engine used for V2 pools.
   function aegisEngine() external view returns (IAegisEngine);
+
+  /// @notice Dedicated address authorized for emergency withdrawals.
+  function EMERGENCY_OWNER() external view returns (address);
 
   /// @notice Universal router used for AG conversions.
   function UNIVERSAL_ROUTER() external view returns (IUniversalRouter);

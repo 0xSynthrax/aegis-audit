@@ -16,7 +16,7 @@ forge_version = ">=1.4.4"
 
 # Solidity compiler settings
 optimizer = true
-optimizer_runs = 100
+optimizer_runs = 1
 bytecode_hash = "none"  # Must match hardhat.config.ts for cross-tool compatibility
 via_ir = true
 
@@ -34,8 +34,8 @@ gas_reports = ["*"]
 
 [profile.production]
 optimizer = true
-optimizer_runs = 100
-test = "test/foundry" # Limit production profile to the comprehensive fuzz test for faster builds
+optimizer_runs = 1
+test = "tests/tests/change" #
 viaIR = true # compile viaIR to get AE below 24kB size limit for prod
 
 # Soldeer configuration
