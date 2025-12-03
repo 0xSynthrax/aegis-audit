@@ -340,7 +340,8 @@ interface IAegisDFF {
   // -------------------------------------------------------------------------
 
   /// @notice Burns shares proportionally with minimum output guarantees (2.5% fee).
-  /// @dev Returns proportional mix of tokens with slippage protection on total value.
+  /// @dev Returns proportional mix of tokens with slippage protection on total value. If any
+  ///      `recentlyDeletedTokens` exist, the caller also receives their proportional balances of those tokens.
   /// @param shares Vault shares to burn.
   /// @param receiver Address receiving the token mix.
   /// @param owner Address whose shares are burned.
@@ -384,7 +385,8 @@ interface IAegisDFF {
   function previewMint(uint256 shares) external view returns (uint256 assets);
 
   /// @notice Burns shares and returns AG tokens (no fee, TWAP protected).
-  /// @dev Converts all withdrawn tokens to AG before transferring to the receiver.
+  /// @dev Converts all withdrawn tokens to AG before transferring to the receiver. If any `recentlyDeletedTokens`
+  ///      exist, the caller also receives proportional balances of those tokens.
   /// @param shares Vault shares to burn.
   /// @param receiver Address receiving the redeemed AG.
   /// @param owner Address whose shares are burned.
@@ -392,7 +394,8 @@ interface IAegisDFF {
   function redeem(uint256 shares, address receiver, address owner) external returns (uint256 assets);
 
   /// @notice Burns shares with a minimum output guarantee (no TWAP guard).
-  /// @dev Caller provides a minimum AG amount to guard against slippage; TWAP checks are skipped.
+  /// @dev Caller provides a minimum AG amount to guard against slippage; TWAP checks are skipped. If any
+  ///      `recentlyDeletedTokens` exist, the caller also receives proportional balances of those tokens.
   /// @param shares Vault shares to burn.
   /// @param receiver Address receiving the redeemed AG.
   /// @param owner Address whose shares are burned.
@@ -403,7 +406,8 @@ interface IAegisDFF {
     returns (uint256 assets);
 
   /// @notice Redeems shares and converts to a specific non-AG token with slippage protection (5% fee).
-  /// @dev Converts all intermediate tokens to AG and swaps through the configured router.
+  /// @dev Converts all intermediate tokens to AG and swaps through the configured router. If any
+  ///      `recentlyDeletedTokens` exist, the caller also receives proportional balances of those tokens.
   /// @param shares Vault shares to burn.
   /// @param receiver Address receiving the target token.
   /// @param owner Address whose shares are burned.
@@ -418,6 +422,8 @@ interface IAegisDFF {
   function totalAssets() external view returns (uint256);
 
   /// @notice Standard ERC4626 withdraw (capped by idle liquidity) – burns shares for a specific AG amount.
+  /// @dev Runs the AG redemption path; if any `recentlyDeletedTokens` exist, the caller also receives proportional
+  ///      balances of those tokens.
   /// @param assets Desired amount of AG to withdraw.
   /// @param receiver Address receiving the AG.
   /// @param owner Address whose shares are burned.
