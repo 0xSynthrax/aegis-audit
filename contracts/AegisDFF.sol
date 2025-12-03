@@ -345,8 +345,7 @@ contract AegisDFF is ERC4626, Ownable, ReentrancyGuard, IERC721Receiver, IAegisE
       _clearRecentlyDeletedToken(currency1, true);
     }
 
-    bytes32 registrySlot = _poolRegistrySlot();
-    (pid, idx) = PoolRegistry.add(registrySlot, key, variant);
+    (pid, idx) = _poolRegistry.add(key, variant);
 
     emit PoolAdded(pid, idx, key);
   }
@@ -658,7 +657,7 @@ contract AegisDFF is ERC4626, Ownable, ReentrancyGuard, IERC721Receiver, IAegisE
 
     // Add V2 pool to vault registry
     uint8 v2Idx;
-    (v2PoolId, v2Idx) = PoolRegistry.add(_poolRegistrySlot(), v2PoolKey, AegisTypes.HookVariant.V2);
+    (v2PoolId, v2Idx) = _poolRegistry.add(v2PoolKey, AegisTypes.HookVariant.V2);
 
     // Get the newly added pool slot and update positions
     AegisTypes.PoolData storage v2Slot = _poolRegistry.getData(v2PoolId);
@@ -1052,13 +1051,6 @@ contract AegisDFF is ERC4626, Ownable, ReentrancyGuard, IERC721Receiver, IAegisE
     revert UnseededPool();
   }
 
-  function _poolRegistrySlot() private view returns (bytes32 slot) {
-    PoolRegistry.State storage registry = _poolRegistry;
-    assembly {
-      slot := registry.slot
-    }
-  }
-
   function _removePool(PoolId pid) private returns (uint8 idx) {
     // V2 variants need to verify that the vault no longer owns engine shares
     AegisTypes.PoolData storage slot = _poolRegistry.getData(pid);
@@ -1068,7 +1060,7 @@ contract AegisDFF is ERC4626, Ownable, ReentrancyGuard, IERC721Receiver, IAegisE
     }
 
     // Remove via registry library
-    idx = PoolRegistry.remove(_poolRegistrySlot(), pid);
+    idx = _poolRegistry.remove(pid);
   }
 
   function _transferRecentlyDeletedTokens(address receiver, uint256 shares, uint256 supply, uint256 netBps) private {
