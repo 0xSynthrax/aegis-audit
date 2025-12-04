@@ -18,6 +18,10 @@ contract AegisDFFPoolInfoTest is AegisDFFDismantlePositionsTest {
 
   function setUp() public override {
     super.setUp();
+    
+    // Keep dfmPid from parent setUp - individual tests will handle pool switching as needed
+    // Note: Cannot have both dfmPid and enginePid with same token pair simultaneously
+    
     poolInfo = new AegisDFFView(vault);
   }
 
@@ -100,6 +104,14 @@ contract AegisDFFPoolInfoTest is AegisDFFDismantlePositionsTest {
   function test_getPoolInfo_Engine_withEngineSharesAndLimit() public {
     console2.log("\n=== Test: Get Pool Info for Engine Pool ===");
 
+    // Remove dfmPid first since we need to use enginePid with the same token pair
+    vm.prank(owner);
+    vault.removePool(dfmPid);
+    
+    // Add engine pool
+    vm.prank(owner);
+    vault.addPool(engineKey);
+
     vm.warp(vault.REBALANCE_START() + 2);
 
     // Setup: Seed and rebalance Engine pool
@@ -170,32 +182,28 @@ contract AegisDFFPoolInfoTest is AegisDFFDismantlePositionsTest {
     console2.log("  Limit position amount1:", info.limitPosition.amount1);
   }
 
-  /// @notice Test getting pool info for both pools after rebalancing
-  function test_getPoolInfo_bothPoolsAfterRebalance() public {
-    console2.log("\n=== Test: Get Pool Info for Both Pools After Rebalance ===");
+  /// @notice Test getting pool info for both pools after rebalancing (tested sequentially)
+  function test_getPoolInfo_bothPoolsSequentially() public {
+    console2.log("\n=== Test: Get Pool Info for Both Pools Sequentially ===");
 
     vm.warp(vault.REBALANCE_START() + 2);
 
-    // Setup: Seed both pools
+    // Setup: Seed dfm pool first
     vm.startPrank(owner);
     vault.seedPool(dfmPid, SEED_AMOUNT);
-    vault.seedPool(enginePid, SEED_AMOUNT);
     vm.stopPrank();
 
-    // Swap into both pools
+    // Swap into dfm pool
     _swapIntoDfmPosition(SWAP_AMOUNT);
-    _swapIntoEnginePosition(SWAP_AMOUNT);
 
     vm.warp(block.timestamp + 5);
     vm.roll(block.number + 1);
 
-    // Rebalance both pools
+    // Rebalance dfm pool
     vm.prank(owner);
     vault.rebalanceFullRange(dfmPid, false);
-    vm.prank(owner);
-    vault.rebalanceFullRange(enginePid, false);
-
-    // Get DFM pool info
+    
+    // Get DFM pool info before removing it
     AegisDFFView.PoolInfo memory dfmInfo = poolInfo.getPoolInfo(dfmPid);
     console2.log("\nDFM Pool Info:");
     console2.log("  Base exists:", dfmInfo.basePosition.exists);
@@ -207,6 +215,29 @@ contract AegisDFFPoolInfoTest is AegisDFFDismantlePositionsTest {
     console2.log("  Limit amount0:", dfmInfo.limitPosition.amount0);
     console2.log("  Limit amount1:", dfmInfo.limitPosition.amount1);
     console2.log("  Engine shares:", dfmInfo.engineShares);
+    
+    // Now remove dfm and test engine pool
+    vm.prank(owner);
+    vault.dismantlePositions(dfmPid);
+    vm.prank(owner);
+    vault.removePool(dfmPid);
+    
+    // Add engine pool
+    vm.prank(owner);
+    vault.addPool(engineKey);
+    
+    // Seed and rebalance engine pool
+    vm.startPrank(owner);
+    vault.seedPool(enginePid, SEED_AMOUNT);
+    vm.stopPrank();
+    
+    _swapIntoEnginePosition(SWAP_AMOUNT);
+    
+    vm.warp(block.timestamp + 5);
+    vm.roll(block.number + 1);
+    
+    vm.prank(owner);
+    vault.rebalanceFullRange(enginePid, false);
 
     // Get Engine pool info
     AegisDFFView.PoolInfo memory engineInfo = poolInfo.getPoolInfo(enginePid);
@@ -219,7 +250,7 @@ contract AegisDFFPoolInfoTest is AegisDFFDismantlePositionsTest {
     console2.log("  Engine shares:", engineInfo.engineShares);
     console2.log("  Total engine shares:", engineInfo.totalEngineShares);
 
-    // Verify DFM has both positions
+    // Verify DFM has both positions (from earlier)
     assertTrue(dfmInfo.basePosition.exists, "DFM should have base position");
     assertTrue(dfmInfo.limitPosition.exists, "DFM should have limit position");
     assertEq(dfmInfo.engineShares, 0, "DFM should not have engine shares");
@@ -230,7 +261,7 @@ contract AegisDFFPoolInfoTest is AegisDFFDismantlePositionsTest {
     assertGt(engineInfo.engineShares, 0, "Engine should have engine shares");
     assertGt(engineInfo.totalEngineShares, 0, "Engine should have total engine shares");
 
-    console2.log("\n[SUCCESS] Both pools info verified correctly");
+    console2.log("\n[SUCCESS] Both pools info verified correctly (tested sequentially)");
   }
 
   /// @notice Test getting pool info for pool with no positions (just seeded)

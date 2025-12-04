@@ -66,11 +66,10 @@ contract AegisDFFSeedPoolV2Test is Base_Test {
       block.timestamp,
       manager,
       IPositionManager(address(lpm)),
-      mockUniversalRouter
+      mockUniversalRouter,
+      vaultOwner
     );
     vault.transferOwnership(vaultOwner);
-    vm.prank(vaultOwner);
-    vault.acceptOwnership();
 
     // Use the pool already configured by Base_Test
     spotHook = spot;

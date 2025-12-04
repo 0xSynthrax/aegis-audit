@@ -155,7 +155,8 @@ contract AegisDFFSlippageProtectionTest is Base_Test {
       poolInitCodeHash: bytes32(0),
       v4PoolManager: address(manager),
       v3NFTPositionManager: address(0),
-      v4PositionManager: address(lpm)
+      v4PositionManager: address(lpm),
+      spokePool: address(0)
     });
     universalRouter = new UniversalRouter(routerParams);
 
@@ -166,12 +167,11 @@ contract AegisDFFSlippageProtectionTest is Base_Test {
       block.timestamp + 1,
       manager,
       IPositionManager(address(lpm)),
-      IUniversalRouter(address(universalRouter))
+      IUniversalRouter(address(universalRouter)),
+      owner
     );
 
     vault.transferOwnership(owner);
-    vm.prank(owner);
-    vault.acceptOwnership();
 
     vm.prank(owner);
     vault.setAegisRouter(router);
@@ -192,8 +192,10 @@ contract AegisDFFSlippageProtectionTest is Base_Test {
       hooks: IHooks(address(engineHook))
     });
     manager.initialize(engineKey, SQRT_PRICE_1_1);
-    vm.prank(owner);
-    (enginePid,) = vault.addPool(engineKey);
+    enginePid = engineKey.toId();
+    
+    // Note: Cannot add enginePid here because it uses the same token pair as dfmPid
+    // Tests that need enginePid will remove dfmPid first or add enginePid separately
 
     deal(agToken, address(vault), 5e24);
 
@@ -220,21 +222,20 @@ contract AegisDFFSlippageProtectionTest is Base_Test {
   function _prepareRebalancedPools() internal {
     vm.warp(vault.REBALANCE_START() + 2);
 
+    // Use dfmPid (already added in setUp)
+    // Note: Cannot use enginePid here because it uses the same token pair as dfmPid
+
     vm.startPrank(owner);
     vault.seedPool(dfmPid, SEED_AMOUNT);
-    vault.seedPool(enginePid, SEED_AMOUNT);
     vm.stopPrank();
 
     _swapIntoDfmPosition(SWAP_AMOUNT);
-    _swapIntoEnginePosition(SWAP_AMOUNT);
 
     vm.warp(block.timestamp + 5);
     vm.roll(block.number + 1);
 
     vm.prank(owner);
     vault.rebalanceFullRange(dfmPid, false);
-    vm.prank(owner);
-    vault.rebalanceFullRange(enginePid, false);
 
     deal(agToken, address(vault), IERC20(agToken).balanceOf(address(vault)) + 2e24);
   }
@@ -590,15 +591,8 @@ contract AegisDFFSlippageProtectionTest is Base_Test {
     console2.log("DFM base liquidity before:", dfmBaseLiqBefore);
     console2.log("DFM limit liquidity before:", dfmLimitLiqBefore);
 
-    (, uint256 engineLimitBefore) = vault.getPoolPositions(enginePid);
-    uint128 engineLimitLiqBefore = engineLimitBefore != 0 ? lpm.getPositionLiquidity(engineLimitBefore) : 0;
-    
-    if (address(vault.AEGIS_ENGINE()) != address(0)) {
-      uint256 engineShareId = uint256(PoolId.unwrap(enginePid));
-      uint256 engineSharesBefore = vault.AEGIS_ENGINE().balanceOf(address(vault), engineShareId);
-      console2.log("Engine shares (base liquidity) before:", engineSharesBefore);
-    }
-    console2.log("Engine limit liquidity before:", engineLimitLiqBefore);
+    // Note: enginePid not available since it uses same token pair as dfmPid
+    // Engine pool testing is done in separate tests
 
     // Take snapshot
     uint256 snapshot = vm.snapshot();
@@ -634,15 +628,8 @@ contract AegisDFFSlippageProtectionTest is Base_Test {
     uint128 dfmBaseLiqAfter = dfmBaseAfter != 0 ? lpm.getPositionLiquidity(dfmBaseAfter) : 0;
     uint128 dfmLimitLiqAfter = dfmLimitAfter != 0 ? lpm.getPositionLiquidity(dfmLimitAfter) : 0;
 
-    (, uint256 engineLimitAfter) = vault.getPoolPositions(enginePid);
-    uint128 engineLimitLiqAfter = engineLimitAfter != 0 ? lpm.getPositionLiquidity(engineLimitAfter) : 0;
-
-    if (address(vault.AEGIS_ENGINE()) != address(0)) {
-      uint256 engineShareId = uint256(PoolId.unwrap(enginePid));
-      uint256 engineSharesAfter = vault.AEGIS_ENGINE().balanceOf(address(vault), engineShareId);
-      console2.log("Engine shares (base liquidity) after:", engineSharesAfter);
-    }
-    console2.log("Engine limit liquidity after:", engineLimitLiqAfter);
+    // Note: enginePid not available since it uses same token pair as dfmPid
+    // Engine pool testing is done in separate tests
 
     console2.log("=== PROPORTIONAL VERIFICATION (net 97.5% after 2.5% fee) ===");
     console2.log("Positions reduced proportionally as expected");

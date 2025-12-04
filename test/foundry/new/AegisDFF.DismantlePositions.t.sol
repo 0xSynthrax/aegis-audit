@@ -154,11 +154,10 @@ contract AegisDFFDismantlePositionsTest is Base_Test {
       block.timestamp + 1,
       manager,
       IPositionManager(address(lpm)),
-      mockUniversalRouter
+      mockUniversalRouter,
+      owner
     );
     vault.transferOwnership(owner);
-    vm.prank(owner);
-    vault.acceptOwnership();
 
     // Seed owner balances for bootstrap
     deal(agToken, owner, 1e26);
@@ -199,8 +198,6 @@ contract AegisDFFDismantlePositionsTest is Base_Test {
     vm.prank(owner);
     vault.addPool(poolKey);
     dfmPid = poolKey.toId();
-    vm.prank(owner);
-    vault.addPool(engineKey);
 
     deal(agToken, address(vault), 5e24);
 
@@ -219,48 +216,43 @@ contract AegisDFFDismantlePositionsTest is Base_Test {
     vault.setRebalanceTwapMaxTicks(0);
   }
 
-  /// @notice Test dismantling positions on DFM and Engine pools after seeding, swapping, and rebalancing
-  function test_dismantlePositions_afterRebalance() public {
-    console.log("\n=== Test: Dismantle Positions After Rebalance ===");
+  /// @notice Test dismantling positions on Engine pool after seeding, swapping, and rebalancing
+  function test_dismantlePositions_EngineAfterRebalance() public {
+    console.log("\n=== Test: Dismantle Engine Positions After Rebalance ===");
 
     vm.warp(vault.REBALANCE_START() + 2);
 
-    // === Seed both pools ===
-    console.log("\n--- Step 1: Seeding Pools ---");
+    // Remove dfmPid first since we need to use enginePid with the same token pair
+    vm.prank(owner);
+    vault.removePool(dfmPid);
+    
+    // Add engine pool for this test
+    vm.prank(owner);
+    vault.addPool(engineKey);
+
+    // === Seed engine pool ===
+    console.log("\n--- Step 1: Seeding Engine Pool ---");
     vm.startPrank(owner);
-    vault.seedPool(dfmPid, SEED_AMOUNT);
     vault.seedPool(enginePid, SEED_AMOUNT);
     vm.stopPrank();
 
-    // === Swap bluechip into both pools ===
+    // === Swap bluechip into engine pool ===
     console.log("\n--- Step 2: Swapping Bluechip ---");
-    _swapIntoDfmPosition(SWAP_AMOUNT);
     _swapIntoEnginePosition(SWAP_AMOUNT);
 
     vm.warp(block.timestamp + 5);
     vm.roll(block.number + 1);
 
-    // === Rebalance both pools ===
-    console.log("\n--- Step 3: Rebalancing Pools ---");
-    vm.prank(owner);
-    (uint128 dfmBaseLiq, uint128 dfmLimitLiq) = vault.rebalanceFullRange(dfmPid, false);
-    console.log("DFM base liquidity:", dfmBaseLiq);
-    console.log("DFM limit liquidity:", dfmLimitLiq);
-
+    // === Rebalance engine pool ===
+    console.log("\n--- Step 3: Rebalancing Engine Pool ---");
     vm.prank(owner);
     (uint128 engineBaseLiq, uint128 engineLimitLiq) = vault.rebalanceFullRange(enginePid, false);
-    console.log("Engine base liquidity:", engineBaseLiq);
+    console.log("Engine base liquidity (shares):", engineBaseLiq);
     console.log("Engine limit liquidity:", engineLimitLiq);
 
     // === Verify positions exist before dismantling ===
     console.log("\n--- Step 4: Verifying Positions Exist ---");
-    (uint256 dfmBaseId, uint256 dfmLimitId) = vault.getPoolPositions(dfmPid);
     (uint256 engineBaseId, uint256 engineLimitId) = vault.getPoolPositions(enginePid);
-
-    assertGt(dfmBaseId, 0, "DFM base position should exist");
-    assertGt(dfmLimitId, 0, "DFM limit position should exist");
-    console.log("DFM base tokenId:", dfmBaseId);
-    console.log("DFM limit tokenId:", dfmLimitId);
 
     // Engine pool should have a limit position (tail) but base is engine shares
     assertEq(engineBaseId, 0, "Engine base should be 0 (uses shares)");
@@ -274,40 +266,8 @@ contract AegisDFFDismantlePositionsTest is Base_Test {
     console.log("Vault AG balance:", vaultAgBefore);
     console.log("Vault blue balance:", vaultBlueBefore);
 
-    // === Dismantle DFM positions ===
-    console.log("\n--- Step 6: Dismantling DFM Positions ---");
-    vm.prank(owner);
-    vault.dismantlePositions(dfmPid);
-
-    // === Verify DFM positions are cleared ===
-    (uint256 dfmBaseIdAfter, uint256 dfmLimitIdAfter) = vault.getPoolPositions(dfmPid);
-
-    assertEq(dfmBaseIdAfter, 0, "DFM base position should be cleared");
-    assertEq(dfmLimitIdAfter, 0, "DFM limit position should be cleared");
-    console.log("DFM base tokenId after:", dfmBaseIdAfter);
-    console.log("DFM limit tokenId after:", dfmLimitIdAfter);
-
-    // === Verify NFTs were burned (liquidity should be 0) ===
-    uint128 dfmBaseLiqAfter = lpm.getPositionLiquidity(dfmBaseId);
-    uint128 dfmLimitLiqAfter = lpm.getPositionLiquidity(dfmLimitId);
-    assertEq(dfmBaseLiqAfter, 0, "DFM base NFT should have 0 liquidity after burn");
-    assertEq(dfmLimitLiqAfter, 0, "DFM limit NFT should have 0 liquidity after burn");
-    console.log("DFM NFTs successfully burned");
-
-    // === Verify vault received tokens back ===
-    uint256 vaultAgAfterDfm = IERC20(agToken).balanceOf(address(vault));
-    uint256 vaultBlueAfterDfm = IERC20(blueToken).balanceOf(address(vault));
-    console.log("Vault AG balance after DFM dismantle:", vaultAgAfterDfm);
-    console.log("Vault blue balance after DFM dismantle:", vaultBlueAfterDfm);
-    console.log("AG recovered from DFM:", vaultAgAfterDfm - vaultAgBefore);
-    console.log("Blue recovered from DFM:", vaultBlueAfterDfm - vaultBlueBefore);
-
-    // Should have recovered some tokens
-    assertGt(vaultAgAfterDfm, vaultAgBefore, "Should recover AG tokens from DFM");
-    assertGt(vaultBlueAfterDfm, vaultBlueBefore, "Should recover blue tokens from DFM");
-
     // === Dismantle Engine positions ===
-    console.log("\n--- Step 7: Dismantling Engine Positions ---");
+    console.log("\n--- Step 6: Dismantling Engine Positions ---");
     vm.prank(owner);
     vault.dismantlePositions(enginePid);
 
@@ -323,19 +283,20 @@ contract AegisDFFDismantlePositionsTest is Base_Test {
     assertEq(engineLimitLiqAfter, 0, "Engine limit NFT should have 0 liquidity after burn");
     console.log("Engine limit NFT successfully burned");
 
-    // === Verify vault received more tokens back ===
+    // === Verify vault received tokens back ===
     uint256 vaultAgFinal = IERC20(agToken).balanceOf(address(vault));
     uint256 vaultBlueFinal = IERC20(blueToken).balanceOf(address(vault));
-    console.log("\n--- Step 8: Final State ---");
+    console.log("\n--- Step 7: Final State ---");
     console.log("Vault AG balance final:", vaultAgFinal);
     console.log("Vault blue balance final:", vaultBlueFinal);
-    console.log("AG recovered from Engine:", vaultAgFinal - vaultAgAfterDfm);
-    console.log("Blue recovered from Engine:", vaultBlueFinal - vaultBlueAfterDfm);
+    console.log("AG recovered from Engine:", vaultAgFinal - vaultAgBefore);
+    console.log("Blue recovered from Engine:", vaultBlueFinal - vaultBlueBefore);
 
-    // Should have recovered additional tokens
-    assertGt(vaultAgFinal, vaultAgAfterDfm, "Should recover more AG tokens from Engine");
+    // Should have recovered tokens
+    assertGt(vaultAgFinal, vaultAgBefore, "Should recover AG tokens from Engine");
+    assertGt(vaultBlueFinal, vaultBlueBefore, "Should recover blue tokens from Engine");
 
-    console.log("\n[SUCCESS] All positions dismantled successfully!");
+    console.log("\n[SUCCESS] Engine positions dismantled successfully!");
     console.log("Total AG recovered:", vaultAgFinal - vaultAgBefore);
     console.log("Total Blue recovered:", vaultBlueFinal - vaultBlueBefore);
   }
@@ -367,6 +328,86 @@ contract AegisDFFDismantlePositionsTest is Base_Test {
     vault.dismantlePositions(dfmPid);
 
     console.log("[SUCCESS] Non-owner correctly rejected");
+  }
+
+  /// @notice Test dismantling positions on DFM pool after seeding, swapping, and rebalancing
+  function test_dismantlePositions_DFMAfterRebalance() public {
+    console.log("\n=== Test: Dismantle DFM Positions After Rebalance ===");
+
+    vm.warp(vault.REBALANCE_START() + 2);
+
+    // === Seed DFM pool ===
+    console.log("\n--- Step 1: Seeding DFM Pool ---");
+    vm.startPrank(owner);
+    vault.seedPool(dfmPid, SEED_AMOUNT);
+    vm.stopPrank();
+
+    // === Swap bluechip into DFM pool ===
+    console.log("\n--- Step 2: Swapping Bluechip ---");
+    _swapIntoDfmPosition(SWAP_AMOUNT);
+
+    vm.warp(block.timestamp + 5);
+    vm.roll(block.number + 1);
+
+    // === Rebalance DFM pool ===
+    console.log("\n--- Step 3: Rebalancing DFM Pool ---");
+    vm.prank(owner);
+    (uint128 dfmBaseLiq, uint128 dfmLimitLiq) = vault.rebalanceFullRange(dfmPid, false);
+    console.log("DFM base liquidity:", dfmBaseLiq);
+    console.log("DFM limit liquidity:", dfmLimitLiq);
+
+    // === Verify positions exist before dismantling ===
+    console.log("\n--- Step 4: Verifying Positions Exist ---");
+    (uint256 dfmBaseId, uint256 dfmLimitId) = vault.getPoolPositions(dfmPid);
+
+    assertGt(dfmBaseId, 0, "DFM base position should exist");
+    assertGt(dfmLimitId, 0, "DFM limit position should exist");
+    console.log("DFM base tokenId:", dfmBaseId);
+    console.log("DFM limit tokenId:", dfmLimitId);
+
+    // === Record state before dismantling ===
+    uint256 vaultAgBefore = IERC20(agToken).balanceOf(address(vault));
+    uint256 vaultBlueBefore = IERC20(blueToken).balanceOf(address(vault));
+    console.log("\n--- Step 5: State Before Dismantling ---");
+    console.log("Vault AG balance:", vaultAgBefore);
+    console.log("Vault blue balance:", vaultBlueBefore);
+
+    // === Dismantle DFM positions ===
+    console.log("\n--- Step 6: Dismantling DFM Positions ---");
+    vm.prank(owner);
+    vault.dismantlePositions(dfmPid);
+
+    // === Verify DFM positions are cleared ===
+    (uint256 dfmBaseIdAfter, uint256 dfmLimitIdAfter) = vault.getPoolPositions(dfmPid);
+
+    assertEq(dfmBaseIdAfter, 0, "DFM base position should be cleared");
+    assertEq(dfmLimitIdAfter, 0, "DFM limit position should be cleared");
+    console.log("DFM base tokenId after:", dfmBaseIdAfter);
+    console.log("DFM limit tokenId after:", dfmLimitIdAfter);
+
+    // === Verify NFTs were burned (liquidity should be 0) ===
+    uint128 dfmBaseLiqAfter = lpm.getPositionLiquidity(dfmBaseId);
+    uint128 dfmLimitLiqAfter = lpm.getPositionLiquidity(dfmLimitId);
+    assertEq(dfmBaseLiqAfter, 0, "DFM base NFT should have 0 liquidity after burn");
+    assertEq(dfmLimitLiqAfter, 0, "DFM limit NFT should have 0 liquidity after burn");
+    console.log("DFM NFTs successfully burned");
+
+    // === Verify vault received tokens back ===
+    uint256 vaultAgFinal = IERC20(agToken).balanceOf(address(vault));
+    uint256 vaultBlueFinal = IERC20(blueToken).balanceOf(address(vault));
+    console.log("\n--- Step 7: Final State ---");
+    console.log("Vault AG balance final:", vaultAgFinal);
+    console.log("Vault blue balance final:", vaultBlueFinal);
+    console.log("AG recovered from DFM:", vaultAgFinal - vaultAgBefore);
+    console.log("Blue recovered from DFM:", vaultBlueFinal - vaultBlueBefore);
+
+    // Should have recovered tokens
+    assertGt(vaultAgFinal, vaultAgBefore, "Should recover AG tokens from DFM");
+    assertGt(vaultBlueFinal, vaultBlueBefore, "Should recover blue tokens from DFM");
+
+    console.log("\n[SUCCESS] DFM positions dismantled successfully!");
+    console.log("Total AG recovered:", vaultAgFinal - vaultAgBefore);
+    console.log("Total Blue recovered:", vaultBlueFinal - vaultBlueBefore);
   }
 
   /// @notice Test dismantling only base position (if limit doesn't exist)

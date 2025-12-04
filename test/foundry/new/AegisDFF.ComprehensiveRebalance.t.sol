@@ -76,6 +76,14 @@ contract AegisDFFComprehensiveRebalanceTest is AegisDFFRebalanceFlowTest {
   function test_comprehensiveRebalanceEngine() public {
     vm.warp(vault.REBALANCE_START() + 10);
 
+    // Remove dfmPid first since we need to use enginePid with the same token pair
+    vm.prank(owner);
+    vault.removePool(dfmPid);
+    
+    // Add engine pool (parent setUp only adds dfmPid, which we just removed)
+    vm.prank(owner);
+    vault.addPool(engineKey);
+
     vm.startPrank(owner);
     vault.seedPool(enginePid, LARGE_SEED_AMOUNT);
     vm.stopPrank();

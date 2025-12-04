@@ -156,7 +156,8 @@ contract AegisDFFMigrationTest is Base_Test {
       poolInitCodeHash: bytes32(0),
       v4PoolManager: address(manager),
       v3NFTPositionManager: address(0),
-      v4PositionManager: address(lpm)
+      v4PositionManager: address(lpm),
+      spokePool: address(0)
     });
     UniversalRouter universalRouter = new UniversalRouter(routerParams);
 
@@ -168,11 +169,12 @@ contract AegisDFFMigrationTest is Base_Test {
       block.timestamp + 1,
       manager,
       IPositionManager(address(lpm)),
-      IUniversalRouter(address(universalRouter))
+      IUniversalRouter(address(universalRouter)),
+      owner
     );
     vault.transferOwnership(owner);
     vm.prank(owner);
-    vault.acceptOwnership();
+    //vault.acceptOwnership();
 
     // Seed owner balances for bootstrap
     deal(agToken, owner, 1e26);
@@ -209,9 +211,6 @@ contract AegisDFFMigrationTest is Base_Test {
     vault.setV1Hook(IHooks(address(spot)), true);
     vm.prank(owner);
     vault.setV2Hook(IHooks(address(engineHook)), true);
-
-    vm.prank(owner);
-    vault.addPool(engineKey);
 
     vm.prank(owner);
     vault.addPool(poolKey);
@@ -285,9 +284,6 @@ contract AegisDFFMigrationTest is Base_Test {
 
     // Perform migration
     console2.log("\n=== Migrate DFM to Engine ===");
-
-    vm.prank(owner);
-    vault.removePool(enginePid);
 
     vm.prank(owner);
     (uint128 engineBaseLiq, uint128 engineLimitLiq) = vault.migratePoolFromV1ToV2(dfmPid, engineKey, 0, 0);
