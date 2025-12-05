@@ -255,6 +255,10 @@ uint256 expectedAG = aegisDFF.previewRedeem(shareAmount);
 (uint256 baseId, uint256 limitId) = aegisDFF.getPoolPositions(poolId);
 ```
 
+### Using `redeemFromPositions`
+
+`redeemFromPositions` pulls proportional liquidity and the returned `tokens`/`amounts` arrays can change (zero balances dropped). `minAmountsOut` must match the returned arrays. Easiest path: use the vault UI, which simulates first and shows the exact outputs before you sign; integrators should similarly `staticcall` to discover the order/length and then submit with aligned `minAmountsOut`. If any `recentlyDeletedTokens` exist, you’ll also receive proportional balances of those tokens alongside the main outputs (fees apply where noted). Default `redeem`/`withdraw` also deliver your pro-rata share of `recentlyDeletedTokens`. 
+
 ## 📝 Development Scripts
 
 ### Format Code

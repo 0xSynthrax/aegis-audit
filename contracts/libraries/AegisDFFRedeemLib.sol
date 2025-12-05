@@ -274,21 +274,9 @@ library AegisDFFRedeemLib {
       sharesToRedeem = Math.mulDiv(sharesToRedeem, ctx.netBps, MAX_BPS);
       if (sharesToRedeem == 0) return;
 
-      // Convert shares to liquidity using the market's formula:
-      // sharesDelta = (liquidityDelta * WAD * currentShareSupply) / currentEquityLWad
-      // Solving for liquidityDelta:
-      // liquidityDelta = (sharesDelta * currentEquityLWad) / (WAD * currentShareSupply)
-      uint256 totalShares = AegisStateLibrary.getTotalSupply(engine, shareId);
-      if (totalShares == 0) revert IAegisErrors.EngineLiquidityUnavailable();
-
-      uint256 equityLWad = AegisStateLibrary.getMarketEquity(engine, pid);
-      if (equityLWad == 0) revert IAegisErrors.EngineLiquidityUnavailable();
-
-      uint256 liquidityToRedeem = FullMath.mulDiv(sharesToRedeem, equityLWad, totalShares * WAD);
-      if (liquidityToRedeem == 0) revert IAegisErrors.EngineLiquidityUnavailable();
-
-      uint128 liquidityAmount = SafeCast.toUint128(liquidityToRedeem);
-      int128 deltaLiquidity = -SafeCast.toInt128(int256(uint256(liquidityAmount)));
+      // modifyLiquidity accepts negative values as shares to redeem (dual semantics)
+      // The engine internally converts shares to liquidity
+      int128 deltaShares = -SafeCast.toInt128(SafeCast.toInt256(sharesToRedeem));
 
       bytes memory actions = new bytes(3);
       actions[0] = bytes1(uint8(AegisRouterActions.AE_MODIFY_LIQUIDITY));
@@ -296,7 +284,7 @@ library AegisDFFRedeemLib {
       actions[2] = bytes1(uint8(AegisRouterActions.CLOSE_AE));
 
       bytes[] memory params = new bytes[](3);
-      params[0] = abi.encode(pid, deltaLiquidity, address(this), uint256(0), uint128(0), uint128(0));
+      params[0] = abi.encode(pid, deltaShares, address(this), uint256(0), uint128(0), uint128(0));
       params[1] = abi.encode(slot.key.currency0);
       params[2] = abi.encode(slot.key.currency1);
 
@@ -446,4 +434,3 @@ library AegisDFFRedeemLib {
     }
   }
 }
-

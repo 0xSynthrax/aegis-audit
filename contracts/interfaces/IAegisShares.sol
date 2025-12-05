@@ -61,9 +61,7 @@ interface IAegisShares {
   /// @param amount Amount to withdraw
   /// @param to Destination address
   /// @param eta Timestamp when the withdrawal can be executed (estimated time of arrival)
-  event WithdrawalQueued(
-    bytes32 indexed withdrawalHash, IERC20 indexed token, uint256 amount, address to, uint256 eta
-  );
+  event WithdrawalQueued(bytes32 indexed withdrawalHash, IERC20 indexed token, uint256 amount, address to, uint256 eta);
 
   /// @notice Emitted when a queued withdrawal is cancelled
   /// @param withdrawalHash Unique identifier of the cancelled withdrawal
@@ -227,4 +225,3 @@ interface IAegisShares {
     view
     returns (uint256 sharesBalance, uint256 claimable, uint256 uponCompletion);
 }
-

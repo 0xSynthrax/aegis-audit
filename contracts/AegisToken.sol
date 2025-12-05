@@ -30,4 +30,3 @@ contract AegisToken is SuperchainERC20 {
     return _DECIMALS;
   }
 }
-

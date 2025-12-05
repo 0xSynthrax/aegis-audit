@@ -156,7 +156,8 @@ contract AegisDFFMigrationTest is Base_Test {
       poolInitCodeHash: bytes32(0),
       v4PoolManager: address(manager),
       v3NFTPositionManager: address(0),
-      v4PositionManager: address(lpm)
+      v4PositionManager: address(lpm),
+      spokePool: address(0)
     });
     UniversalRouter universalRouter = new UniversalRouter(routerParams);
 
@@ -168,11 +169,12 @@ contract AegisDFFMigrationTest is Base_Test {
       block.timestamp + 1,
       manager,
       IPositionManager(address(lpm)),
-      IUniversalRouter(address(universalRouter))
+      IUniversalRouter(address(universalRouter)),
+      owner
     );
     vault.transferOwnership(owner);
     vm.prank(owner);
-    vault.acceptOwnership();
+    //vault.acceptOwnership();
 
     // Seed owner balances for bootstrap
     deal(agToken, owner, 1e26);
@@ -209,9 +211,6 @@ contract AegisDFFMigrationTest is Base_Test {
     vault.setV1Hook(IHooks(address(spot)), true);
     vm.prank(owner);
     vault.setV2Hook(IHooks(address(engineHook)), true);
-
-    vm.prank(owner);
-    vault.addPool(engineKey);
 
     vm.prank(owner);
     vault.addPool(poolKey);
@@ -287,9 +286,6 @@ contract AegisDFFMigrationTest is Base_Test {
     console2.log("\n=== Migrate DFM to Engine ===");
 
     vm.prank(owner);
-    vault.removePool(enginePid);
-
-    vm.prank(owner);
     (uint128 engineBaseLiq, uint128 engineLimitLiq) = vault.migratePoolFromV1ToV2(dfmPid, engineKey, 0, 0);
 
     console2.log("Engine base liquidity (shares)", engineBaseLiq);
@@ -336,7 +332,9 @@ contract AegisDFFMigrationTest is Base_Test {
   function _swapIntoDfmPosition(uint256 amount) internal {
     PoolSwapTest.TestSettings memory settings = PoolSwapTest.TestSettings({ takeClaims: false, settleUsingBurn: false });
     SwapParams memory params = SwapParams({
-      zeroForOne: false, amountSpecified: -int256(amount), sqrtPriceLimitX96: TickMath.MAX_SQRT_PRICE - 1
+      zeroForOne: false,
+      amountSpecified: -int256(amount),
+      sqrtPriceLimitX96: TickMath.MAX_SQRT_PRICE - 1
     });
     vm.prank(user1);
     swapRouter.swap(poolKey, params, settings, bytes(""));
@@ -402,4 +400,3 @@ contract AegisDFFMigrationTest is Base_Test {
     return tick + (positiveSpacing - remainder);
   }
 }
-

@@ -33,7 +33,7 @@ library PoolRegistry {
   /// @return pid Pool ID
   /// @return idx Index in poolIds array
   function add(State storage self, PoolKey calldata key, AegisTypes.HookVariant variant)
-    internal
+    external
     returns (PoolId pid, uint8 idx)
   {
     if (self.poolCount >= MAX_POOLS) revert MaxPoolsExceeded();
@@ -53,7 +53,7 @@ library PoolRegistry {
   /// @param self Registry state
   /// @param pid Pool ID to remove
   /// @return idx Index of removed pool
-  function remove(State storage self, PoolId pid) internal returns (uint8 idx) {
+  function remove(State storage self, PoolId pid) external returns (uint8 idx) {
     AegisTypes.PoolData storage data = self.pools[pid];
     if (!data.used) revert UnknownPool();
     if (data.baseId != 0 || data.limitId != 0) revert ActivePositions();

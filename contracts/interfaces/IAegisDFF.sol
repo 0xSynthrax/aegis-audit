@@ -70,13 +70,8 @@ interface IAegisDFF {
     uint256 amountAg
   );
 
-  /// @notice Emitted when shares are redeemed entirely into AG.
-  event RedeemedAegis(
-    PoolId indexed poolId, address indexed owner, address indexed receiver, uint256 sharesBurned, uint256 amountAg
-  );
-
-  /// @notice Emitted when idle AG is redeemed proportionally for a user.
-  event RedeemIdleShare(address indexed owner, address indexed receiver, uint256 sharesBurned, uint256 agAmount);
+  /// @notice Emitted when shares are redeemed.
+  event Redeemed(address indexed owner, address indexed receiver, uint256 sharesBurned, Currency asset, uint256 amount);
 
   /// @notice Emitted when unrelated tokens are withdrawn from the vault.
   event EmergencyWithdrawal(Currency indexed token, uint256 amount, address indexed to);
@@ -93,6 +88,18 @@ interface IAegisDFF {
   /// @notice Emitted when liquidity is migrated from a V1 pool to a V2 pool.
   event PoolMigrated(PoolId indexed v1PoolId, PoolId indexed v2PoolId, uint128 baseLiquidity, uint128 limitLiquidity);
 
+  /// @notice Emitted when TWAP periods are updated.
+  event TwapPeriodsSet(uint32 twapPeriod, uint32 auxTwapPeriod);
+
+  /// @notice Emitted when rebalance TWAP max ticks are updated.
+  event RebalanceTwapMaxTicksSet(uint24 maxTicks);
+
+  /// @notice Emitted when redeem TWAP max ticks are updated.
+  event RedeemTwapMaxTicksSet(uint24 maxTicks);
+
+  /// @notice Emitted when a withdraw completes.
+  event Withdrawn(address indexed owner, address indexed receiver, uint256 sharesBurned, uint256 assetsOut);
+
   // -------------------------------------------------------------------------
   // Constant & immutable getters
   // -------------------------------------------------------------------------
@@ -107,10 +114,13 @@ interface IAegisDFF {
   function POSITION_MANAGER() external view returns (IPositionManager);
 
   /// @notice Aegis router used to execute engine operations.
-  function AEGIS_ROUTER() external view returns (IAegisRouterV1);
+  function aegisRouter() external view returns (IAegisRouterV1);
 
   /// @notice Aegis engine used for V2 pools.
-  function AEGIS_ENGINE() external view returns (IAegisEngine);
+  function aegisEngine() external view returns (IAegisEngine);
+
+  /// @notice Dedicated address authorized for emergency withdrawals.
+  function EMERGENCY_OWNER() external view returns (address);
 
   /// @notice Universal router used for AG conversions.
   function UNIVERSAL_ROUTER() external view returns (IUniversalRouter);
@@ -215,6 +225,11 @@ interface IAegisDFF {
   ///      AegisRouter, and UniversalRouter to spend the token via Permit2.
   /// @param token The ERC20 token to approve.
   function approveToken(address token) external;
+
+  /// @notice Revokes both ERC20 and Permit2 allowances for a token (owner only).
+  /// @param token The ERC20 token whose approvals should be cleared.
+  /// @param spender Address whose allowance should be revoked.
+  function revokeApproval(address token, address spender) external;
 
   /// @notice Sets the Aegis Router address (owner only).
   /// @dev Must be set before V2 hooks can be added. Can be set after deployment.
@@ -325,7 +340,8 @@ interface IAegisDFF {
   // -------------------------------------------------------------------------
 
   /// @notice Burns shares proportionally with minimum output guarantees (2.5% fee).
-  /// @dev Returns proportional mix of tokens with slippage protection on total value.
+  /// @dev Returns proportional mix of tokens with slippage protection on total value. If any
+  ///      `recentlyDeletedTokens` exist, the caller also receives their proportional balances of those tokens.
   /// @param shares Vault shares to burn.
   /// @param receiver Address receiving the token mix.
   /// @param owner Address whose shares are burned.
@@ -348,8 +364,29 @@ interface IAegisDFF {
   /// @return assets Amount of assets that would be required (always reverts).
   function mint(uint256 shares, address receiver) external returns (uint256 assets);
 
+  /// @notice ERC4626 maxMint override (permanently disabled; always reverts).
+  /// @param receiver Address that would receive vault shares.
+  /// @return maxShares No return; always reverts.
+  function maxMint(address receiver) external view returns (uint256 maxShares);
+
+  /// @notice ERC4626 maxDeposit override (permanently disabled; always reverts).
+  /// @param receiver Address that would receive vault shares.
+  /// @return maxAssets No return; always reverts.
+  function maxDeposit(address receiver) external view returns (uint256 maxAssets);
+  
+  /// @notice ERC4626 previewDeposit override (permanently disabled; always reverts).
+  /// @param assets Amount of assets to preview deposit for.
+  /// @return shares No return; always reverts.
+  function previewDeposit(uint256 assets) external view returns (uint256 shares);
+
+  /// @notice ERC4626 previewMint override (permanently disabled; always reverts).
+  /// @param shares Amount of shares to preview mint for.
+  /// @return assets No return; always reverts.
+  function previewMint(uint256 shares) external view returns (uint256 assets);
+
   /// @notice Burns shares and returns AG tokens (no fee, TWAP protected).
-  /// @dev Converts all withdrawn tokens to AG before transferring to the receiver.
+  /// @dev Converts all withdrawn tokens to AG before transferring to the receiver. If any `recentlyDeletedTokens`
+  ///      exist, the caller also receives proportional balances of those tokens.
   /// @param shares Vault shares to burn.
   /// @param receiver Address receiving the redeemed AG.
   /// @param owner Address whose shares are burned.
@@ -357,7 +394,8 @@ interface IAegisDFF {
   function redeem(uint256 shares, address receiver, address owner) external returns (uint256 assets);
 
   /// @notice Burns shares with a minimum output guarantee (no TWAP guard).
-  /// @dev Caller provides a minimum AG amount to guard against slippage; TWAP checks are skipped.
+  /// @dev Caller provides a minimum AG amount to guard against slippage; TWAP checks are skipped. If any
+  ///      `recentlyDeletedTokens` exist, the caller also receives proportional balances of those tokens.
   /// @param shares Vault shares to burn.
   /// @param receiver Address receiving the redeemed AG.
   /// @param owner Address whose shares are burned.
@@ -368,7 +406,8 @@ interface IAegisDFF {
     returns (uint256 assets);
 
   /// @notice Redeems shares and converts to a specific non-AG token with slippage protection (5% fee).
-  /// @dev Converts all intermediate tokens to AG and swaps through the configured router.
+  /// @dev Converts all intermediate tokens to AG and swaps through the configured router. If any
+  ///      `recentlyDeletedTokens` exist, the caller also receives proportional balances of those tokens.
   /// @param shares Vault shares to burn.
   /// @param receiver Address receiving the target token.
   /// @param owner Address whose shares are burned.
@@ -383,10 +422,11 @@ interface IAegisDFF {
   function totalAssets() external view returns (uint256);
 
   /// @notice Standard ERC4626 withdraw (capped by idle liquidity) – burns shares for a specific AG amount.
+  /// @dev Runs the AG redemption path; if any `recentlyDeletedTokens` exist, the caller also receives proportional
+  ///      balances of those tokens.
   /// @param assets Desired amount of AG to withdraw.
   /// @param receiver Address receiving the AG.
   /// @param owner Address whose shares are burned.
   /// @return shares Number of shares burned to satisfy the withdrawal.
   function withdraw(uint256 assets, address receiver, address owner) external returns (uint256 shares);
 }
-
