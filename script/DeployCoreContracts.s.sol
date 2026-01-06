@@ -139,14 +139,8 @@ contract DeployCoreContracts is Script {
   function _resolveAgToken(DeployConfig.ChainConfig memory chain) internal view returns (address agAddr) {
     agAddr = chain.agToken;
 
-    try vm.envAddress("AG_ADDRESS") returns (address envAg) {
-      if (envAg != address(0)) {
-        agAddr = envAg;
-      }
-    } catch {}
-
     if (agAddr == address(0)) {
-      revert("AG token not set; configure DeployConfig.agToken or AG_ADDRESS");
+      revert("AG token not set; configure DeployConfig.agToken");
     }
     if (agAddr.code.length == 0) {
       revert("AG token not deployed at configured address");
