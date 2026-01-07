@@ -79,7 +79,7 @@ contract AegisDFFComprehensiveRebalanceTest is AegisDFFRebalanceFlowTest {
     // Remove dfmPid first since we need to use enginePid with the same token pair
     vm.prank(owner);
     vault.removePool(dfmPid);
-    
+
     // Add engine pool (parent setUp only adds dfmPid, which we just removed)
     vm.prank(owner);
     vault.addPool(engineKey);

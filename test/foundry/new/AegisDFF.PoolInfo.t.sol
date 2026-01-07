@@ -18,11 +18,11 @@ contract AegisDFFPoolInfoTest is AegisDFFDismantlePositionsTest {
 
   function setUp() public override {
     super.setUp();
-    
+
     // Keep dfmPid from parent setUp - individual tests will handle pool switching as needed
     // Note: Cannot have both dfmPid and enginePid with same token pair simultaneously
-    
-    poolInfo = new AegisDFFView(vault);
+
+    poolInfo = new AegisDFFView(deps, vault);
   }
 
   /// @notice Test getting pool info for DFM pool with base and limit positions
@@ -50,11 +50,7 @@ contract AegisDFFPoolInfoTest is AegisDFFDismantlePositionsTest {
     AegisDFFView.PoolInfo memory info = poolInfo.getPoolInfo(dfmPid);
 
     // Verify pool key
-    assertEq(
-      uint256(PoolId.unwrap(dfmPid)),
-      uint256(PoolId.unwrap(info.key.toId())),
-      "Pool key should match"
-    );
+    assertEq(uint256(PoolId.unwrap(dfmPid)), uint256(PoolId.unwrap(info.key.toId())), "Pool key should match");
 
     // Verify current price
     (uint160 sqrtPriceX96, int24 tick,,) = StateLibrary.getSlot0(manager, dfmPid);
@@ -107,7 +103,7 @@ contract AegisDFFPoolInfoTest is AegisDFFDismantlePositionsTest {
     // Remove dfmPid first since we need to use enginePid with the same token pair
     vm.prank(owner);
     vault.removePool(dfmPid);
-    
+
     // Add engine pool
     vm.prank(owner);
     vault.addPool(engineKey);
@@ -141,11 +137,7 @@ contract AegisDFFPoolInfoTest is AegisDFFDismantlePositionsTest {
     AegisDFFView.PoolInfo memory info = poolInfo.getPoolInfo(enginePid);
 
     // Verify pool key
-    assertEq(
-      uint256(PoolId.unwrap(enginePid)),
-      uint256(PoolId.unwrap(info.key.toId())),
-      "Pool key should match"
-    );
+    assertEq(uint256(PoolId.unwrap(enginePid)), uint256(PoolId.unwrap(info.key.toId())), "Pool key should match");
 
     // Verify current price
     (uint160 sqrtPriceX96, int24 tick,,) = StateLibrary.getSlot0(manager, enginePid);
@@ -202,7 +194,7 @@ contract AegisDFFPoolInfoTest is AegisDFFDismantlePositionsTest {
     // Rebalance dfm pool
     vm.prank(owner);
     vault.rebalanceFullRange(dfmPid, false);
-    
+
     // Get DFM pool info before removing it
     AegisDFFView.PoolInfo memory dfmInfo = poolInfo.getPoolInfo(dfmPid);
     console2.log("\nDFM Pool Info:");
@@ -215,27 +207,27 @@ contract AegisDFFPoolInfoTest is AegisDFFDismantlePositionsTest {
     console2.log("  Limit amount0:", dfmInfo.limitPosition.amount0);
     console2.log("  Limit amount1:", dfmInfo.limitPosition.amount1);
     console2.log("  Engine shares:", dfmInfo.engineShares);
-    
+
     // Now remove dfm and test engine pool
     vm.prank(owner);
     vault.dismantlePositions(dfmPid);
     vm.prank(owner);
     vault.removePool(dfmPid);
-    
+
     // Add engine pool
     vm.prank(owner);
     vault.addPool(engineKey);
-    
+
     // Seed and rebalance engine pool
     vm.startPrank(owner);
     vault.seedPool(enginePid, SEED_AMOUNT);
     vm.stopPrank();
-    
+
     _swapIntoEnginePosition(SWAP_AMOUNT);
-    
+
     vm.warp(block.timestamp + 5);
     vm.roll(block.number + 1);
-    
+
     vm.prank(owner);
     vault.rebalanceFullRange(enginePid, false);
 
@@ -278,11 +270,7 @@ contract AegisDFFPoolInfoTest is AegisDFFDismantlePositionsTest {
     AegisDFFView.PoolInfo memory info = poolInfo.getPoolInfo(dfmPid);
 
     // Verify pool key
-    assertEq(
-      uint256(PoolId.unwrap(dfmPid)),
-      uint256(PoolId.unwrap(info.key.toId())),
-      "Pool key should match"
-    );
+    assertEq(uint256(PoolId.unwrap(dfmPid)), uint256(PoolId.unwrap(info.key.toId())), "Pool key should match");
 
     // Verify current price
     (uint160 sqrtPriceX96, int24 tick,,) = StateLibrary.getSlot0(manager, dfmPid);

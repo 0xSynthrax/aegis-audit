@@ -292,11 +292,11 @@ contract AegisDFFRecentlyDeletedTest is AegisDFFRebalanceFlowTest {
     // Remove dfmPid first since we need to use enginePid with the same token pair
     vm.prank(owner);
     vault.removePool(dfmPid);
-    
+
     // Add engine pool
     vm.prank(owner);
     vault.addPool(engineKey);
-    
+
     // Seed the engine pool and fund vault with blue tokens
     vm.warp(vault.REBALANCE_START() + 2);
     vm.startPrank(owner);
@@ -331,7 +331,7 @@ contract AegisDFFRecentlyDeletedTest is AegisDFFRebalanceFlowTest {
     // Remove dfmPid first since we need to use enginePid with the same token pair
     vm.prank(owner);
     vault.removePool(dfmPid);
-    
+
     // Add engine pool
     vm.prank(owner);
     vault.addPool(engineKey);
@@ -362,7 +362,7 @@ contract AegisDFFRecentlyDeletedTest is AegisDFFRebalanceFlowTest {
     // Remove dfmPid first since we need to use enginePid with the same token pair
     vm.prank(owner);
     vault.removePool(dfmPid);
-    
+
     // Add engine pool
     vm.prank(owner);
     vault.addPool(engineKey);
@@ -393,7 +393,7 @@ contract AegisDFFRecentlyDeletedTest is AegisDFFRebalanceFlowTest {
     // Remove dfmPid first since we need to use enginePid with the same token pair
     vm.prank(owner);
     vault.removePool(dfmPid);
-    
+
     // Add engine pool
     vm.prank(owner);
     vault.addPool(engineKey);
@@ -443,7 +443,7 @@ contract AegisDFFRecentlyDeletedTest is AegisDFFRebalanceFlowTest {
     // Remove dfmPid first since we need to use enginePid with the same token pair
     vm.prank(owner);
     vault.removePool(dfmPid);
-    
+
     // Add engine pool
     vm.prank(owner);
     vault.addPool(engineKey);
@@ -551,7 +551,7 @@ contract AegisDFFRecentlyDeletedTest is AegisDFFRebalanceFlowTest {
     // Remove dfmPid first since we need to use enginePid with the same token pair
     vm.prank(owner);
     vault.removePool(dfmPid);
-    
+
     // Add engine pool
     vm.prank(owner);
     vault.addPool(engineKey);

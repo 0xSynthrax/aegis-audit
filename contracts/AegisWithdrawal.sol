@@ -10,6 +10,7 @@ import { Currency } from "@uniswap/v4-core/src/types/Currency.sol";
 
 import { IAegisShares } from "./interfaces/IAegisShares.sol";
 import { IAegisDFF } from "./interfaces/IAegisDFF.sol";
+import { IAegisDFFDependencies } from "./interfaces/IAegisDFFDependencies.sol";
 
 /// @title AegisWithdrawal
 /// @notice Helper that burns vested AegisShares and redeems the resulting DFF via the vault
@@ -19,14 +20,17 @@ contract AegisWithdrawal is ReentrancyGuard, Ownable {
   error NullAddress();
   error ZeroShareAmount();
   error NoDffClaimed();
+  error DepsNotInitialized();
 
   IAegisShares public immutable aegisShares;
   IAegisDFF public immutable aegisDff;
 
   /// @notice Initializes the AegisWithdrawal contract
+  /// @param deps_ The AegisDFFDependencies contract for configuration
   /// @param shares_ The AegisShares contract address
   /// @param aegisDff_ The AegisDFF vault contract address
-  constructor(IAegisShares shares_, IAegisDFF aegisDff_) Ownable(msg.sender) {
+  constructor(IAegisDFFDependencies deps_, IAegisShares shares_, IAegisDFF aegisDff_) Ownable(deps_.protocolOwner()) {
+    if (!deps_.initialized()) revert DepsNotInitialized();
     if (address(shares_) == address(0)) revert NullAddress();
     if (address(aegisDff_) == address(0)) revert NullAddress();
     aegisShares = shares_;
