@@ -50,11 +50,11 @@ contract Create2DeployDFF is Script {
   // Salts
   // -------------------------------------------------------------------------
 
-  bytes32 public constant SALT_DEPS = keccak256("AEGIS_DFF_V1.0.0_DEPS");
-  bytes32 public constant SALT_DFF = keccak256("AEGIS_DFF_V1.0.0_DFF");
-  bytes32 public constant SALT_SHARES = keccak256("AEGIS_DFF_V1.0.0_SHARES");
-  bytes32 public constant SALT_VIEW = keccak256("AEGIS_DFF_V1.0.0_VIEW");
-  bytes32 public constant SALT_WITHDRAWAL = keccak256("AEGIS_DFF_V1.0.0_WITHDRAWAL");
+  bytes32 public constant SALT_DEPS = keccak256("AEGIS_DFF_DEPENDENCIES");
+  bytes32 public constant SALT_DFF = keccak256("AEGIS_DFF");
+  bytes32 public constant SALT_SHARES = keccak256("AEGIS_SHARES");
+  bytes32 public constant SALT_VIEW = keccak256("AEGIS_DFF_VIEW");
+  bytes32 public constant SALT_WITHDRAWAL = keccak256("AEGIS_WITHDRAWAL");
 
   // -------------------------------------------------------------------------
   // Computed Addresses (set during execution)
@@ -222,7 +222,7 @@ contract Create2DeployDFF is Script {
   // Phase 4: Initialize Protocol (AEGIS_INITIALIZER only)
   // -------------------------------------------------------------------------
 
-  /// @notice Transfer AG tokens to DFF and DFF tokens to Shares
+  /// @notice Transfer AG tokens to DFF (no deposit/mint)
   /// @dev Must be called by AEGIS_INITIALIZER who holds the tokens
   /// @param agAmountToDff Amount of AG tokens to transfer to DFF vault
   function initializeProtocol(uint256 agAmountToDff) external {
@@ -239,9 +239,12 @@ contract Create2DeployDFF is Script {
       revert CoreContractsNotDeployed();
     }
 
+    if (initializer != deps.AEGIS_INITIALIZER()) {
+      revert("Caller is not AEGIS_INITIALIZER");
+    }
+
     address agToken = deps.agToken();
     IERC20 ag = IERC20(agToken);
-    AegisDFF dff = AegisDFF(payable(dffAddress));
 
     console2.log("Initializer:", initializer);
     console2.log("AG Token:", agToken);
@@ -255,11 +258,9 @@ contract Create2DeployDFF is Script {
 
     vm.startBroadcast(initializerPk);
 
-    // Approve and deposit AG to DFF
-    ag.approve(dffAddress, agAmountToDff);
-    uint256 dffShares = dff.deposit(agAmountToDff, sharesAddress);
-
-    console2.log("DFF shares minted to AegisShares:", dffShares);
+    // Transfer AG directly to DFF (no mint)
+    ag.transfer(dffAddress, agAmountToDff);
+    console2.log("Transferred AG to AegisDFF:", agAmountToDff);
 
     vm.stopBroadcast();
 
