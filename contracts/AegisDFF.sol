@@ -31,6 +31,7 @@ import { IAegisRouterV1 } from "@solo-labs/aegis-engine/contracts/interfaces/IAe
 import { AegisTypes } from "./libraries/AegisTypes.sol";
 import { IAegisErrors } from "./interfaces/IAegisErrors.sol";
 import { IAegisDFF } from "./interfaces/IAegisDFF.sol";
+import { IAegisDFFDependencies } from "./interfaces/IAegisDFFDependencies.sol";
 import { PoolRegistry } from "./libraries/PoolRegistry.sol";
 import { AegisDFFRedeemLib } from "./libraries/AegisDFFRedeemLib.sol";
 import { AegisDFFPositionLib } from "./libraries/AegisDFFPositionLib.sol";
@@ -39,7 +40,11 @@ import { AegisDFFTwapGuard } from "./libraries/AegisDFFTwapGuard.sol";
 import { IUniversalRouter } from "./interfaces/external/IUniversalRouter.sol";
 
 import {
-  MAX_BPS, POSITIONS_FEE_BPS, OTHER_FEE_BPS, MAX_TWAP_PERIOD, MAX_TICK_DEVIATION
+  MAX_BPS,
+  POSITIONS_FEE_BPS,
+  OTHER_FEE_BPS,
+  MAX_TWAP_PERIOD,
+  MAX_TICK_DEVIATION
 } from "./libraries/Constants.sol";
 
 /// @title AegisDFF
@@ -88,38 +93,31 @@ contract AegisDFF is ERC4626, Ownable, ReentrancyGuard, IERC721Receiver, IAegisE
   error ZeroLiquidity();
   error TokenInUse();
   error TokenNotRecentlyDeleted();
+  error DepsNotInitialized();
 
-  constructor(
-    IERC20Metadata asset_,
-    string memory chain_,
-    IAllowanceTransfer permit2_,
-    uint256 rebalanceStart_,
-    IPoolManager poolManager_,
-    IPositionManager positionManager_,
-    IUniversalRouter universalRouter_,
-    address emergencyOwner_
-  )
-    ERC20(string.concat("Aegis DFF-", chain_), string.concat("AGFF-", chain_))
-    ERC4626(IERC20(address(asset_)))
-    Ownable(msg.sender)
+  constructor(IAegisDFFDependencies deps_)
+    ERC20(deps_.dffName(), deps_.dffSymbol())
+    ERC4626(IERC20(deps_.agToken()))
+    Ownable(deps_.protocolOwner())
   {
-    if (rebalanceStart_ < block.timestamp) revert InvalidStart();
-    if (emergencyOwner_ == address(0)) revert NullAddress();
+    if (!deps_.initialized()) revert DepsNotInitialized();
 
-    PERMIT2 = permit2_;
-    POOL_MANAGER = poolManager_;
-    POSITION_MANAGER = positionManager_;
-    UNIVERSAL_ROUTER = universalRouter_;
+    uint256 rebalanceStart_ = block.timestamp + deps_.rebalanceDelaySeconds();
+
+    PERMIT2 = deps_.permit2();
+    POOL_MANAGER = deps_.poolManager();
+    POSITION_MANAGER = deps_.positionManager();
+    UNIVERSAL_ROUTER = deps_.universalRouter();
     REBALANCE_START = rebalanceStart_;
-    EMERGENCY_OWNER = emergencyOwner_;
+    EMERGENCY_OWNER = deps_.emergencyOwner();
 
-    // Unified TWAP periods for both rebalance and redeem operations
-    _twapPeriod = 60; // 1 minute TWAP
-    _auxTwapPeriod = 300; // 5 minute auxiliary TWAP
+    // TWAP periods from deps
+    _twapPeriod = deps_.twapPeriod();
+    _auxTwapPeriod = deps_.twapAuxPeriod();
 
-    // Different tick deviation thresholds: rebalance is stricter, redeem is more lenient
-    _rebalanceTwapMaxTicks = 10;
-    _redeemTwapMaxTicks = 100;
+    // Tick deviation thresholds from deps
+    _rebalanceTwapMaxTicks = deps_.rebalanceTwapMaxTicks();
+    _redeemTwapMaxTicks = deps_.redeemTwapMaxTicks();
 
     // Mint initial 1 billion shares to deployer
     _mint(msg.sender, 1_000_000_000 * 10 ** decimals());
@@ -269,7 +267,6 @@ contract AegisDFF is ERC4626, Ownable, ReentrancyGuard, IERC721Receiver, IAegisE
     } else {
       delete _hookVariants[hook];
     }
-
   }
 
   /// @inheritdoc IAegisDFF
@@ -305,7 +302,6 @@ contract AegisDFF is ERC4626, Ownable, ReentrancyGuard, IERC721Receiver, IAegisE
     if (address(aegisEngine) != address(IAegisHook(address(hook)).AEGIS_ENGINE())) revert EngineMismatch();
 
     _hookVariants[hook] = AegisTypes.HookVariant.V2;
-
   }
 
   /// @inheritdoc IAegisDFF
@@ -381,8 +377,12 @@ contract AegisDFF is ERC4626, Ownable, ReentrancyGuard, IERC721Receiver, IAegisE
   }
 
   /// @inheritdoc IAegisDFF
-  function emergencyWithdraw(Currency token, uint256 amount, address to) 
-  external override onlyEmergencyOwner nonReentrant {
+  function emergencyWithdraw(Currency token, uint256 amount, address to)
+    external
+    override
+    onlyEmergencyOwner
+    nonReentrant
+  {
     if (to == address(0)) revert NullAddress();
 
     Currency assetCurrency = Currency.wrap(asset());
@@ -772,7 +772,6 @@ contract AegisDFF is ERC4626, Ownable, ReentrancyGuard, IERC721Receiver, IAegisE
     revert FunctionDisabled();
   }
 
-
   /// @inheritdoc IAegisDFF
   function mint(uint256 shares, address receiver) public override(ERC4626, IAegisDFF) returns (uint256 assets) {
     revert FunctionDisabled();
@@ -787,7 +786,7 @@ contract AegisDFF is ERC4626, Ownable, ReentrancyGuard, IERC721Receiver, IAegisE
   function maxDeposit(address) public pure override(ERC4626, IAegisDFF) returns (uint256) {
     revert FunctionDisabled();
   }
-  
+
   /// @inheritdoc IAegisDFF
   function previewMint(uint256) public pure override(ERC4626, IAegisDFF) returns (uint256) {
     revert FunctionDisabled();

@@ -373,7 +373,7 @@ interface IAegisDFF {
   /// @param receiver Address that would receive vault shares.
   /// @return maxAssets No return; always reverts.
   function maxDeposit(address receiver) external view returns (uint256 maxAssets);
-  
+
   /// @notice ERC4626 previewDeposit override (permanently disabled; always reverts).
   /// @param assets Amount of assets to preview deposit for.
   /// @return shares No return; always reverts.

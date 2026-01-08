@@ -1,20 +1,23 @@
 import fs from "fs";
 import path from "path";
-import { AbiCoder, JsonRpcProvider, Wallet, getCreate2Address, keccak256, toBeHex } from "ethers";
+import { JsonRpcProvider, getCreate2Address, keccak256, toBeHex } from "ethers";
 
 /**
  * Brute-forces a CREATE2 salt for AegisToken to hit a prefix/suffix pattern.
  *
+ * AegisToken has no constructor arguments, so the init code is just the bytecode.
+ * The MINT_ADDRESS is hardcoded in the contract, and minting only happens on Unichain (chainId 130).
+ *
  * Env vars:
- * - PRIVATE_KEY (preferred): derive mintTo from this key (constructor arg).
- * - DEPLOYER (fallback): address that will deploy via CREATE2 (factory or EOA). Defaults to CREATE2 factory.
+ * - DEPLOYER (optional): address that will deploy via CREATE2. Defaults to Nick's factory.
  * - TARGET_PREFIX (optional): hex nibble prefix after 0x; default "aaaa".
  * - TARGET_SUFFIX (optional): hex nibble suffix; default "aaaa".
  * - START (optional): integer start counter; default "0".
  * - BATCH (optional): attempts to run; default "1000000".
+ * - RPC_URL (optional): RPC URL to verify deployer has code.
  *
  * Example:
- *   PRIVATE_KEY=0x... TARGET_PREFIX=aaaa TARGET_SUFFIX=bbbb START=0 BATCH=5000000 npx ts-node scripts/findAgSalt.ts
+ *   TARGET_PREFIX=aaaa TARGET_SUFFIX=bbbb START=0 BATCH=5000000 npx ts-node scripts/findAgSalt.ts
  */
 
 async function main() {
@@ -25,14 +28,10 @@ async function main() {
     throw new Error("Missing AegisToken bytecode in artifact; compile first.");
   }
 
-  const pk = (process.env.PRIVATE_KEY ?? "").trim();
-  const mintTo = pk ? new Wallet(pk).address : (process.env.MINT_TO ?? "").trim();
   const rpcUrl = (process.env.RPC_URL ?? process.env.PROVIDER_URL ?? "").trim();
-  let deployer = (process.env.DEPLOYER ?? "0x4e59b44847b379578588920ca78fbf26c0b4956c").trim();
+  // Nick's deterministic deployment proxy (same address on all EVM chains)
+  const deployer = (process.env.DEPLOYER ?? "0x4e59b44847b379578588920cA78FbF26c0B4956C").trim();
 
-  if (!mintTo || !/^0x[0-9a-fA-F]{40}$/.test(mintTo)) {
-    throw new Error("Set PRIVATE_KEY (preferred) or MINT_TO to a valid hex address (0x...).");
-  }
   if (!/^0x[0-9a-fA-F]{40}$/.test(deployer)) {
     throw new Error("Set DEPLOYER to a valid hex address (0x...).");
   }
@@ -64,16 +63,15 @@ async function main() {
     throw new Error("TARGET_SUFFIX must be hex.");
   }
 
-  const encodedArgs = AbiCoder.defaultAbiCoder().encode(["address"], [mintTo]);
-  const initCode = bytecode + encodedArgs.slice(2);
+  // AegisToken has no constructor arguments - use bytecode directly
+  const initCode = bytecode;
   const initCodeHash = keccak256(initCode);
 
   const max = start + batch;
   let found = false;
 
-  console.log("Starting search");
-  console.log("deployer:", deployer);
-  console.log("mintTo arg:", mintTo);
+  console.log("Starting search for AegisToken CREATE2 salt");
+  console.log("deployer (CREATE2 factory):", deployer);
   console.log("initCodeHash:", initCodeHash);
   console.log("target prefix:", targetPrefix);
   console.log("target suffix:", targetSuffix);

@@ -403,7 +403,7 @@ contract AegisDFFPoolManagementTest is AegisDFFRebalanceFlowTest {
     vm.startPrank(owner);
     (PoolId pidA,) = vault.addPool(poolKey);
     PoolId[] memory ids;
-    
+
     // Initialize pool B with different bluechip token
     PoolKey memory poolB = _spotPoolWithToken(new MockERC20("ALT6", "ALT6", 18), int24(60));
     manager.initialize(poolB, SQRT_PRICE_1_1);
@@ -493,10 +493,10 @@ contract AegisDFFPoolManagementTest is AegisDFFRebalanceFlowTest {
       hooks: IHooks(address(engineHook))
     });
     manager.initialize(altKey, SQRT_PRICE_1_1);
-    
+
     vm.prank(owner);
     vault.approveToken(address(altBlue));
-    
+
     vm.startPrank(owner);
     (PoolId spotPid,) = vault.addPool(poolKey);
     (PoolId altPid,) = vault.addPool(altKey);

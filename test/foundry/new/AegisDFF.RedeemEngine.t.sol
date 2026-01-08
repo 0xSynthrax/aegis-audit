@@ -62,7 +62,12 @@ contract AegisDFFRedemptionEngineTest is AegisDFFRedemptionFlowTest {
     ids = PositionIds({ dfmBase: 0, dfmLimit: 0, engineLimit: engineLimitId });
   }
 
-  function _snapshotState(PositionIds memory ids, address account) internal view override returns (Snapshot memory snap) {
+  function _snapshotState(PositionIds memory ids, address account)
+    internal
+    view
+    override
+    returns (Snapshot memory snap)
+  {
     snap.dfmBase = 0; // Engine pools don't use DFM base positions
     snap.dfmLimit = 0; // Engine pools don't use DFM limit positions
     snap.engineLimit = lpm.getPositionLiquidity(ids.engineLimit);
@@ -202,7 +207,7 @@ contract AegisDFFRedemptionEngineTest is AegisDFFRedemptionFlowTest {
     _prepareRebalancedPools();
 
     uint256 totalSupplyBefore = vault.totalSupply();
-    uint256 sharesToRedeem = totalSupplyBefore / 5000;  // Much smaller to avoid MemoryOOG in LimitOrderManager
+    uint256 sharesToRedeem = totalSupplyBefore / 5000; // Much smaller to avoid MemoryOOG in LimitOrderManager
     require(sharesToRedeem > 0, "sharesToRedeem=0");
 
     _assertPreconditions();
@@ -221,7 +226,7 @@ contract AegisDFFRedemptionEngineTest is AegisDFFRedemptionFlowTest {
     uint256 ownerEngineDelta = ownerEngineAfter - ownerEngineBefore;
 
     uint256 engineShareDelta = beforeSnap.engineShares - afterSnap.engineShares;
-    
+
     _logLiquidity(
       "Redeem -> Engine Token (Engine)",
       0,
@@ -240,7 +245,7 @@ contract AegisDFFRedemptionEngineTest is AegisDFFRedemptionFlowTest {
     assertGt(ownerEngineDelta, 0, "owner must receive engine token");
     assertEq(outputAmount, ownerEngineDelta, "output amount mismatch");
     assertEq(afterSnap.ownerAg, beforeSnap.ownerAg, "owner should not receive AG directly");
-    
+
     // Verify shares decreased
     assertGt(engineShareDelta, 0, "engine shares should decrease");
   }
@@ -277,7 +282,7 @@ contract AegisDFFRedemptionEngineTest is AegisDFFRedemptionFlowTest {
     _prepareRebalancedPools();
 
     uint256 totalSupplyBefore = vault.totalSupply();
-    uint256 sharesToRedeem = totalSupplyBefore / 5000;  // Much smaller to avoid MemoryOOG in LimitOrderManager
+    uint256 sharesToRedeem = totalSupplyBefore / 5000; // Much smaller to avoid MemoryOOG in LimitOrderManager
     require(sharesToRedeem > 0, "sharesToRedeem=0");
 
     _assertPreconditions();
@@ -297,7 +302,7 @@ contract AegisDFFRedemptionEngineTest is AegisDFFRedemptionFlowTest {
 
     assertEq(returnedAmount, actualEngineReceived, "Return value must match actual Engine received");
     assertGt(returnedAmount, 0, "Should return positive amount");
-    
+
     // Verify AG balance didn't change for owner (meaning all converted or stayed in vault)
     Snapshot memory afterSnap = _snapshotState(_positionIds(), owner);
     assertEq(afterSnap.ownerAg, beforeSnap.ownerAg, "Should not receive AG directly");
@@ -314,7 +319,7 @@ contract AegisDFFRedemptionEngineTest is AegisDFFRedemptionFlowTest {
 
   // Override parent tests that check for DFM pool behavior - these are covered by Engine-specific tests
   function testRedeemToAgWithdrawsProportionally() public override {
-     testRedeemToAgWithdrawsProportionallyFromEngine();
+    testRedeemToAgWithdrawsProportionallyFromEngine();
   }
 
   function testRedeemProportionalWithFee() public override {

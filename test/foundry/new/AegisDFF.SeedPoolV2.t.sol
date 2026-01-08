@@ -21,10 +21,12 @@ import { SafeERC20 } from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.s
 import { MockERC20 } from "solmate/src/test/utils/mocks/MockERC20.sol";
 
 import { AegisDFF } from "../../../contracts/AegisDFF.sol";
+import { AegisDFFDependencies } from "../../../contracts/AegisDFFDependencies.sol";
 import { IUniversalRouter } from "../../../contracts/interfaces/external/IUniversalRouter.sol";
 import { IAegisErrors } from "../../../contracts/interfaces/IAegisErrors.sol";
 import { IAegisRouterV1 } from "@solo-labs/aegis-engine/contracts/interfaces/IAegisRouterV1.sol";
 import { AegisDFFPositionLib } from "../../../contracts/libraries/AegisDFFPositionLib.sol";
+import { DFFTestHelper } from "../helpers/DFFTestHelper.sol";
 
 import { Spot } from "aegis-dfm/Spot.sol";
 import { console2 } from "forge-std/console2.sol";
@@ -37,6 +39,7 @@ contract AegisDFFSeedPoolV2Test is Base_Test {
   using CurrencyLibrary for Currency;
 
   AegisDFF internal vault;
+  AegisDFFDependencies internal deps;
   Spot internal spotHook;
 
   PoolKey internal dfmKey;
@@ -55,21 +58,14 @@ contract AegisDFFSeedPoolV2Test is Base_Test {
     agToken = Currency.unwrap(currency0);
     blueToken = Currency.unwrap(currency1);
 
-    // Deploy mock router (AegisDFF needs it in constructor but SeedPoolV2 tests don't use engine)
+    // Deploy mock router and hook for deps
     IUniversalRouter mockUniversalRouter = IUniversalRouter(makeAddr("mockUniversalRouter"));
+    address mockHook = makeAddr("mockHook");
 
-    // Deploy vault
-    vault = new AegisDFF(
-      IERC20Metadata(agToken),
-      "TestVault",
-      permit2,
-      block.timestamp,
-      manager,
-      IPositionManager(address(lpm)),
-      mockUniversalRouter,
-      vaultOwner
+    // Deploy vault with dependencies
+    (vault, deps) = DFFTestHelper.deployVault(
+      vm, agToken, address(manager), address(lpm), address(permit2), address(mockUniversalRouter), mockHook, vaultOwner
     );
-    vault.transferOwnership(vaultOwner);
 
     // Use the pool already configured by Base_Test
     spotHook = spot;

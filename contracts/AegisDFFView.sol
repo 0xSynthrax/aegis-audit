@@ -11,6 +11,7 @@ import { PositionInfo } from "@uniswap/v4-periphery/src/libraries/PositionInfoLi
 import { LiquidityAmounts } from "aegis-dfm/libraries/LiquidityAmounts.sol";
 
 import { IAegisDFF } from "./interfaces/IAegisDFF.sol";
+import { IAegisDFFDependencies } from "./interfaces/IAegisDFFDependencies.sol";
 import { AegisTypes } from "./libraries/AegisTypes.sol";
 import { IAegisEngine } from "@solo-labs/aegis-engine/contracts/interfaces/IAegisEngine.sol";
 import { AegisStateLibrary } from "@solo-labs/aegis-engine/contracts/libraries/ae/state/AegisStateLibrary.sol";
@@ -19,6 +20,8 @@ import { AegisStateLibrary } from "@solo-labs/aegis-engine/contracts/libraries/a
 /// @notice Periphery contract for easily querying DFF pool information
 /// @dev Provides comprehensive pool data including positions, tick boundaries, token amounts, and engine shares
 contract AegisDFFView {
+  error DepsNotInitialized();
+
   /// @notice Position information structure
   struct PositionData {
     bool exists;
@@ -44,8 +47,10 @@ contract AegisDFFView {
   IAegisDFF public immutable aegisDff;
 
   /// @notice Constructor
+  /// @param deps_ The AegisDFFDependencies contract for configuration
   /// @param dff_ The AegisDFF contract address
-  constructor(IAegisDFF dff_) {
+  constructor(IAegisDFFDependencies deps_, IAegisDFF dff_) {
+    if (!deps_.initialized()) revert DepsNotInitialized();
     aegisDff = dff_;
   }
 
@@ -54,13 +59,8 @@ contract AegisDFFView {
   /// @return info Complete pool information including positions and engine shares
   function getPoolInfo(PoolId pid) external view returns (PoolInfo memory info) {
     // Get basic pool info from DFF
-    (
-      AegisTypes.HookVariant variant,
-      PoolKey memory key,
-      address engine,
-      uint256 baseId,
-      uint256 limitId
-    ) = aegisDff.getPoolInfo(pid);
+    (AegisTypes.HookVariant variant, PoolKey memory key, address engine, uint256 baseId, uint256 limitId) =
+      aegisDff.getPoolInfo(pid);
 
     info.key = key;
 
@@ -97,11 +97,11 @@ contract AegisDFFView {
   /// @param tokenId The NFT token ID
   /// @param sqrtPriceX96 Current sqrt price of the pool
   /// @return posInfo Position information including ticks, liquidity, and token amounts
-  function _getPositionInfo(
-    IPositionManager positionManager,
-    uint256 tokenId,
-    uint160 sqrtPriceX96
-  ) internal view returns (PositionData memory posInfo) {
+  function _getPositionInfo(IPositionManager positionManager, uint256 tokenId, uint160 sqrtPriceX96)
+    internal
+    view
+    returns (PositionData memory posInfo)
+  {
     uint128 liquidity = positionManager.getPositionLiquidity(tokenId);
     if (liquidity == 0) {
       return posInfo; // Returns default (exists = false)
