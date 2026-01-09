@@ -71,7 +71,14 @@ contract AegisSharesTest is Test {
     commencement = block.timestamp + 1 days;
 
     // Deploy AegisShares with deps
+    // Note: Initial supply is minted to AEGIS_INITIALIZER, not msg.sender
     shares = new AegisShares(deps, IERC20(address(aegisDFF)));
+
+    // Transfer shares from AEGIS_INITIALIZER to owner for test setup
+    address initializer = deps.AEGIS_INITIALIZER();
+    uint256 initializerBalance = shares.balanceOf(initializer);
+    vm.prank(initializer);
+    shares.transfer(owner, initializerBalance);
 
     // Mint DFF tokens to contract
     aegisDFF.mint(address(shares), DFF_AMOUNT);

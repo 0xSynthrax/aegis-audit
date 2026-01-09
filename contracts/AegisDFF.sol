@@ -119,8 +119,8 @@ contract AegisDFF is ERC4626, Ownable, ReentrancyGuard, IERC721Receiver, IAegisE
     _rebalanceTwapMaxTicks = deps_.rebalanceTwapMaxTicks();
     _redeemTwapMaxTicks = deps_.redeemTwapMaxTicks();
 
-    // Mint initial 1 billion shares to deployer
-    _mint(msg.sender, 1_000_000_000 * 10 ** decimals());
+    // Mint initial 1 billion shares to AEGIS_INITIALIZER (not msg.sender, which is the CREATE2 factory)
+    _mint(deps_.AEGIS_INITIALIZER(), 1_000_000_000 * 10 ** decimals());
   }
 
   // ---------- Modifiers ----------

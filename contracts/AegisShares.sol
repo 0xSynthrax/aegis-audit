@@ -61,8 +61,10 @@ contract AegisShares is IAegisShares, ERC20Burnable, Ownable {
     AEGIS_DFF = aegisDFF_;
     COMMENCEMENT = commencement_;
     DURATION_SECONDS = durationDays_ * 1 days;
-    _mint(msg.sender, INITIAL_SUPPLY_);
-    emit Deployed(msg.sender, aegisDFF_, commencement_, durationDays_);
+    // Mint to AEGIS_INITIALIZER (not msg.sender, which is the CREATE2 factory)
+    address initializer = deps_.AEGIS_INITIALIZER();
+    _mint(initializer, INITIAL_SUPPLY_);
+    emit Deployed(initializer, aegisDFF_, commencement_, durationDays_);
   }
 
   // Redeem AegisDFF from this contract by burning AegisShares

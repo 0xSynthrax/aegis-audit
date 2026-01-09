@@ -62,6 +62,7 @@ library DFFTestHelper {
   }
 
   /// @notice Deploy AegisDFF with fresh dependencies
+  /// @dev DFF shares are minted to AEGIS_INITIALIZER in the constructor, then transferred to owner
   /// @param vm The Vm instance from forge-std
   /// @param agToken The AG token address
   /// @param poolManager The Uniswap v4 PoolManager
@@ -84,5 +85,14 @@ library DFFTestHelper {
   ) internal returns (AegisDFF vault, AegisDFFDependencies deps) {
     deps = deployDeps(vm, agToken, poolManager, positionManager, permit2, universalRouter, hook, owner);
     vault = new AegisDFF(deps);
+
+    // Transfer DFF shares from AEGIS_INITIALIZER to owner for test setup
+    // In production, AEGIS_INITIALIZER would manage distribution differently
+    address initializer = deps.AEGIS_INITIALIZER();
+    uint256 initializerBalance = vault.balanceOf(initializer);
+    if (initializerBalance > 0) {
+      vm.prank(initializer);
+      vault.transfer(owner, initializerBalance);
+    }
   }
 }

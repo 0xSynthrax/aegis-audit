@@ -899,6 +899,13 @@ contract AegisDFFRedemptionFlowTest is Base_Test {
     shares_ = new AegisShares(sharesDeps, IERC20(address(vault)));
     helper_ = new AegisWithdrawal(sharesDeps, shares_, vault);
 
+    // Transfer AegisShares from AEGIS_INITIALIZER to test contract
+    // (AegisShares now mints to AEGIS_INITIALIZER, not msg.sender)
+    address initializer = sharesDeps.AEGIS_INITIALIZER();
+    uint256 initializerShareBalance = shares_.balanceOf(initializer);
+    vm.prank(initializer);
+    shares_.transfer(address(this), initializerShareBalance);
+
     vm.prank(owner);
     vault.transfer(address(shares_), dffFunding);
 
