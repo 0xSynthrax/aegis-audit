@@ -25,6 +25,8 @@ import { RouterParameters } from "@uniswap/universal-router/contracts/types/Rout
 import { IUniversalRouter } from "../../../contracts/interfaces/external/IUniversalRouter.sol";
 
 import { AegisDFF } from "../../../contracts/AegisDFF.sol";
+import { AegisDFFDependencies } from "../../../contracts/AegisDFFDependencies.sol";
+import { DFFTestHelper } from "../helpers/DFFTestHelper.sol";
 
 import { AegisEngine } from "@solo-labs/aegis-engine/contracts/AegisEngine.sol";
 import { VaultRegistry } from "@solo-labs/aegis-engine/contracts/VaultRegistry.sol";
@@ -42,6 +44,7 @@ contract AegisDFFSlippageProtectionTest is Base_Test {
   using CurrencyLibrary for Currency;
 
   AegisDFF internal vault;
+  AegisDFFDependencies internal deps;
   AegisEngine internal engine;
   VaultRegistry internal registry;
   OracleManager internal engineOracle;
@@ -160,18 +163,17 @@ contract AegisDFFSlippageProtectionTest is Base_Test {
     });
     universalRouter = new UniversalRouter(routerParams);
 
-    vault = new AegisDFF(
-      IERC20Metadata(agToken),
-      "Slippage Test Vault",
-      permit2,
-      block.timestamp + 1,
-      manager,
-      IPositionManager(address(lpm)),
-      IUniversalRouter(address(universalRouter)),
+    // Create vault with dependencies
+    (vault, deps) = DFFTestHelper.deployVault(
+      vm,
+      agToken,
+      address(manager),
+      address(lpm),
+      address(permit2),
+      address(universalRouter),
+      address(engineHook),
       owner
     );
-
-    vault.transferOwnership(owner);
 
     vm.prank(owner);
     vault.setAegisRouter(router);
@@ -193,7 +195,7 @@ contract AegisDFFSlippageProtectionTest is Base_Test {
     });
     manager.initialize(engineKey, SQRT_PRICE_1_1);
     enginePid = engineKey.toId();
-    
+
     // Note: Cannot add enginePid here because it uses the same token pair as dfmPid
     // Tests that need enginePid will remove dfmPid first or add enginePid separately
 
@@ -243,9 +245,7 @@ contract AegisDFFSlippageProtectionTest is Base_Test {
   function _swapIntoDfmPosition(uint256 amount) internal {
     PoolSwapTest.TestSettings memory settings = PoolSwapTest.TestSettings({ takeClaims: false, settleUsingBurn: false });
     SwapParams memory params = SwapParams({
-      zeroForOne: false,
-      amountSpecified: -int256(amount),
-      sqrtPriceLimitX96: TickMath.MAX_SQRT_PRICE - 1
+      zeroForOne: false, amountSpecified: -int256(amount), sqrtPriceLimitX96: TickMath.MAX_SQRT_PRICE - 1
     });
     vm.prank(user1);
     swapRouter.swap(dfmKey, params, settings, bytes(""));
@@ -254,9 +254,7 @@ contract AegisDFFSlippageProtectionTest is Base_Test {
   function _swapIntoEnginePosition(uint256 amount) internal {
     PoolSwapTest.TestSettings memory settings = PoolSwapTest.TestSettings({ takeClaims: false, settleUsingBurn: false });
     SwapParams memory params = SwapParams({
-      zeroForOne: false,
-      amountSpecified: -int256(amount),
-      sqrtPriceLimitX96: TickMath.MAX_SQRT_PRICE - 1
+      zeroForOne: false, amountSpecified: -int256(amount), sqrtPriceLimitX96: TickMath.MAX_SQRT_PRICE - 1
     });
     vm.prank(user1);
     swapRouter.swap(engineKey, params, settings, bytes(""));
@@ -427,7 +425,7 @@ contract AegisDFFSlippageProtectionTest is Base_Test {
 
     // Execute static call and actual redemption in separate scope to reduce stack
     (Currency[] memory expectedTokens, uint256[] memory expectedAmounts) = _executeStaticCall(sharesToRedeem);
-    
+
     uint256[] memory minAmountsOut = new uint256[](expectedAmounts.length);
     for (uint256 i = 0; i < expectedAmounts.length; i++) {
       minAmountsOut[i] = (expectedAmounts[i] * 997) / 1000;
@@ -445,7 +443,7 @@ contract AegisDFFSlippageProtectionTest is Base_Test {
       assertGe(actualAmounts[i], minAmountsOut[i], "Should meet slippage protection");
       assertApproxEqRel(actualAmounts[i], expectedAmounts[i], 1e15, "Should be within 0.1% of prediction");
     }
-    
+
     _verifyProportionalRedemption(sharesToRedeem, totalSupply);
   }
 
@@ -610,7 +608,7 @@ contract AegisDFFSlippageProtectionTest is Base_Test {
 
     // Revert
     vm.revertTo(snapshot);
-    
+
     return (expectedTokens, expectedAmounts);
   }
 

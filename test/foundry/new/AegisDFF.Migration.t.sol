@@ -25,6 +25,8 @@ import { PositionInfo, PositionInfoLibrary } from "@uniswap/v4-periphery/src/lib
 import { console2 } from "forge-std/console2.sol";
 
 import { AegisDFF } from "../../../contracts/AegisDFF.sol";
+import { AegisDFFDependencies } from "../../../contracts/AegisDFFDependencies.sol";
+import { DFFTestHelper } from "../helpers/DFFTestHelper.sol";
 
 import { AegisEngine } from "@solo-labs/aegis-engine/contracts/AegisEngine.sol";
 import { VaultRegistry } from "@solo-labs/aegis-engine/contracts/VaultRegistry.sol";
@@ -47,6 +49,7 @@ contract AegisDFFMigrationTest is Base_Test {
   using PositionInfoLibrary for PositionInfo;
 
   AegisDFF internal vault;
+  AegisDFFDependencies internal deps;
   AegisEngine internal engine;
   VaultRegistry internal registry;
   OracleManager internal engineOracle;
@@ -161,20 +164,17 @@ contract AegisDFFMigrationTest is Base_Test {
     });
     UniversalRouter universalRouter = new UniversalRouter(routerParams);
 
-    // Create vault after router
-    vault = new AegisDFF(
-      IERC20Metadata(agToken),
-      "MigrationTest",
-      permit2,
-      block.timestamp + 1,
-      manager,
-      IPositionManager(address(lpm)),
-      IUniversalRouter(address(universalRouter)),
+    // Create vault with dependencies
+    (vault, deps) = DFFTestHelper.deployVault(
+      vm,
+      agToken,
+      address(manager),
+      address(lpm),
+      address(permit2),
+      address(universalRouter),
+      address(engineHook),
       owner
     );
-    vault.transferOwnership(owner);
-    vm.prank(owner);
-    //vault.acceptOwnership();
 
     // Seed owner balances for bootstrap
     deal(agToken, owner, 1e26);
@@ -332,9 +332,7 @@ contract AegisDFFMigrationTest is Base_Test {
   function _swapIntoDfmPosition(uint256 amount) internal {
     PoolSwapTest.TestSettings memory settings = PoolSwapTest.TestSettings({ takeClaims: false, settleUsingBurn: false });
     SwapParams memory params = SwapParams({
-      zeroForOne: false,
-      amountSpecified: -int256(amount),
-      sqrtPriceLimitX96: TickMath.MAX_SQRT_PRICE - 1
+      zeroForOne: false, amountSpecified: -int256(amount), sqrtPriceLimitX96: TickMath.MAX_SQRT_PRICE - 1
     });
     vm.prank(user1);
     swapRouter.swap(poolKey, params, settings, bytes(""));

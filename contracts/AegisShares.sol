@@ -10,6 +10,7 @@ import { Ownable } from "@openzeppelin/contracts/access/Ownable.sol";
 import { Math } from "@openzeppelin/contracts/utils/math/Math.sol";
 
 import { IAegisShares } from "./interfaces/IAegisShares.sol";
+import { IAegisDFFDependencies } from "./interfaces/IAegisDFFDependencies.sol";
 
 contract AegisShares is IAegisShares, ERC20Burnable, Ownable {
   using SafeERC20 for IERC20;
@@ -46,16 +47,24 @@ contract AegisShares is IAegisShares, ERC20Burnable, Ownable {
   /// @notice following the airdrop, the deployer is required to burn any surplus Aegis Shares
   /// (because totalSupply() is used in calculations) and send AegisDFF to the contract.
 
-  constructor(IERC20 aegisDFF_, uint256 commencement_, uint256 durationDays_, string memory networkName)
-    ERC20(string.concat(NAME_, networkName), SYMBOL_)
-    Ownable(msg.sender)
+  error DepsNotInitialized();
+
+  constructor(IAegisDFFDependencies deps_, IERC20 aegisDFF_)
+    ERC20(deps_.sharesName(), deps_.sharesSymbol())
+    Ownable(deps_.protocolOwner())
   {
-    if (commencement_ < block.timestamp) revert CommencementAlreadyPassed();
+    if (!deps_.initialized()) revert DepsNotInitialized();
+
+    uint256 commencement_ = block.timestamp + deps_.vestingCommencementDelay();
+    uint256 durationDays_ = deps_.vestingDurationDays();
+
     AEGIS_DFF = aegisDFF_;
     COMMENCEMENT = commencement_;
     DURATION_SECONDS = durationDays_ * 1 days;
-    _mint(msg.sender, INITIAL_SUPPLY_);
-    emit Deployed(msg.sender, aegisDFF_, commencement_, durationDays_);
+    // Mint to AEGIS_INITIALIZER (not msg.sender, which is the CREATE2 factory)
+    address initializer = deps_.AEGIS_INITIALIZER();
+    _mint(initializer, INITIAL_SUPPLY_);
+    emit Deployed(initializer, aegisDFF_, commencement_, durationDays_);
   }
 
   // Redeem AegisDFF from this contract by burning AegisShares

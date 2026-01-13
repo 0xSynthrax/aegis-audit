@@ -21,10 +21,12 @@ import { SafeERC20 } from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.s
 import { MockERC20 } from "solmate/src/test/utils/mocks/MockERC20.sol";
 
 import { AegisDFF } from "../../../contracts/AegisDFF.sol";
+import { AegisDFFDependencies } from "../../../contracts/AegisDFFDependencies.sol";
 import { IUniversalRouter } from "../../../contracts/interfaces/external/IUniversalRouter.sol";
 import { IAegisErrors } from "../../../contracts/interfaces/IAegisErrors.sol";
 import { IAegisRouterV1 } from "@solo-labs/aegis-engine/contracts/interfaces/IAegisRouterV1.sol";
 import { AegisDFFPositionLib } from "../../../contracts/libraries/AegisDFFPositionLib.sol";
+import { DFFTestHelper } from "../helpers/DFFTestHelper.sol";
 
 import { Spot } from "aegis-dfm/Spot.sol";
 import { console2 } from "forge-std/console2.sol";
@@ -37,6 +39,7 @@ contract AegisDFFSeedPoolV2Test is Base_Test {
   using CurrencyLibrary for Currency;
 
   AegisDFF internal vault;
+  AegisDFFDependencies internal deps;
   Spot internal spotHook;
 
   PoolKey internal dfmKey;
@@ -55,21 +58,14 @@ contract AegisDFFSeedPoolV2Test is Base_Test {
     agToken = Currency.unwrap(currency0);
     blueToken = Currency.unwrap(currency1);
 
-    // Deploy mock router (AegisDFF needs it in constructor but SeedPoolV2 tests don't use engine)
+    // Deploy mock router and hook for deps
     IUniversalRouter mockUniversalRouter = IUniversalRouter(makeAddr("mockUniversalRouter"));
+    address mockHook = makeAddr("mockHook");
 
-    // Deploy vault
-    vault = new AegisDFF(
-      IERC20Metadata(agToken),
-      "TestVault",
-      permit2,
-      block.timestamp,
-      manager,
-      IPositionManager(address(lpm)),
-      mockUniversalRouter,
-      vaultOwner
+    // Deploy vault with dependencies
+    (vault, deps) = DFFTestHelper.deployVault(
+      vm, agToken, address(manager), address(lpm), address(permit2), address(mockUniversalRouter), mockHook, vaultOwner
     );
-    vault.transferOwnership(vaultOwner);
 
     // Use the pool already configured by Base_Test
     spotHook = spot;
@@ -211,10 +207,12 @@ contract AegisDFFSeedPoolV2Test is Base_Test {
     int24 targetTick = 0; // Perfectly aligned
     uint160 targetSqrtPrice = TickMath.getSqrtPriceAtTick(targetTick);
 
-    // Create new pool at boundary
+    // Create new pool at boundary, ordering currencies to avoid PoolId revert
+    Currency boundaryToken = Currency.wrap(address(new MockERC20("Test2", "TST2", 18)));
+    bool agIsCurrency0 = uint160(agToken) < uint160(Currency.unwrap(boundaryToken));
     PoolKey memory boundaryKey = PoolKey({
-      currency0: currency0,
-      currency1: Currency.wrap(address(new MockERC20("Test2", "TST2", 18))),
+      currency0: agIsCurrency0 ? currency0 : boundaryToken,
+      currency1: agIsCurrency0 ? boundaryToken : currency0,
       fee: dfmKey.fee,
       tickSpacing: 60,
       hooks: spotHook
@@ -226,15 +224,17 @@ contract AegisDFFSeedPoolV2Test is Base_Test {
     vm.prank(vaultOwner);
     vault.addPool(boundaryKey);
 
-    // Fund with test token
-    deal(Currency.unwrap(boundaryKey.currency1), address(this), 10e24);
+    // Fund with the non-AG token (for completeness in this test context)
+    Currency agCurrency = Currency.wrap(agToken);
+    Currency otherCurrency = boundaryKey.currency0 == agCurrency ? boundaryKey.currency1 : boundaryKey.currency0;
+    deal(Currency.unwrap(otherCurrency), address(this), 10e24);
 
     // Warp time forward to accumulate TWAP observations for new pool
     vm.warp(block.timestamp + 5 minutes);
 
     // Seed and capture vault balance before/after to ensure AG is spent
     uint256 vaultAgBefore = IERC20(agToken).balanceOf(address(vault));
-    uint256 otherTokenBefore = IERC20(Currency.unwrap(boundaryKey.currency1)).balanceOf(address(vault));
+    uint256 otherTokenBefore = IERC20(Currency.unwrap(otherCurrency)).balanceOf(address(vault));
 
     vm.prank(vaultOwner);
     uint256 tokenId = vault.seedPool(boundaryPid, SEED_AMOUNT);
@@ -258,7 +258,7 @@ contract AegisDFFSeedPoolV2Test is Base_Test {
     assertGt(liquidity, 0, "Boundary position must have liquidity");
 
     uint256 vaultAgAfter = IERC20(agToken).balanceOf(address(vault));
-    uint256 otherTokenAfter = IERC20(Currency.unwrap(boundaryKey.currency1)).balanceOf(address(vault));
+    uint256 otherTokenAfter = IERC20(Currency.unwrap(otherCurrency)).balanceOf(address(vault));
 
     assertEq(otherTokenAfter, otherTokenBefore, "Boundary seed should not consume non-AG tokens");
 
@@ -269,10 +269,25 @@ contract AegisDFFSeedPoolV2Test is Base_Test {
       "Boundary seed should spend the entire AG seed amount (within rounding tolerance)"
     );
 
-    // Verify position is still safely away from boundary
-    int24 expectedLower = targetTick + boundaryKey.tickSpacing;
-    assertEq(tickLower, expectedLower, "Even at boundary, should be 1 spacing away");
-    assertGt(tickLower, targetTick, "Position should be above current tick");
+    bool agIsToken0 = boundaryKey.currency0 == agCurrency;
+    (int24 fullRangeLower, int24 fullRangeUpper) = AegisDFFPositionLib.getFullRangeTicks(boundaryKey.tickSpacing);
+    int24 alignedTick = AegisDFFPositionLib.alignTickToSpacing(targetTick, boundaryKey.tickSpacing, agIsToken0);
+
+    int24 expectedLower;
+    int24 expectedUpper;
+
+    if (agIsToken0) {
+      expectedLower = alignedTick + boundaryKey.tickSpacing;
+      expectedUpper = fullRangeUpper;
+      assertGt(tickLower, targetTick, "Position should be above current tick");
+    } else {
+      expectedLower = fullRangeLower;
+      expectedUpper = alignedTick;
+      assertLe(tickUpper, targetTick, "Position should be at or below current tick");
+    }
+
+    assertEq(tickLower, expectedLower, "Tick lower should be 1 spacing away on the AG side");
+    assertEq(tickUpper, expectedUpper, "Tick upper should extend to the AG side limit");
 
     console2.log("[PASS] Test passed: Correct tick calculation at boundary");
   }

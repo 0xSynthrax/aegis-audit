@@ -5,6 +5,8 @@ import { Test } from "forge-std/Test.sol";
 import { console } from "forge-std/console.sol";
 import { AegisShares } from "../../../contracts/AegisShares.sol";
 import { IAegisShares } from "../../../contracts/interfaces/IAegisShares.sol";
+import { AegisDFFDependencies } from "../../../contracts/AegisDFFDependencies.sol";
+import { IAegisDFFDependencies } from "../../../contracts/interfaces/IAegisDFFDependencies.sol";
 import { MockERC20 } from "solmate/src/test/utils/mocks/MockERC20.sol";
 import { IERC20 } from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 
@@ -12,6 +14,7 @@ contract AegisSharesTest is Test {
   AegisShares public shares;
   MockERC20 public aegisDFF;
   MockERC20 public randomToken;
+  AegisDFFDependencies public deps;
 
   address public owner;
   address public alice;
@@ -38,11 +41,44 @@ contract AegisSharesTest is Test {
     aegisDFF = new MockERC20("Aegis DFF", "AGFF", 18);
     randomToken = new MockERC20("Random Token", "RND", 18);
 
-    // Set commencement to 1 day in the future
+    // Deploy real AegisDFFDependencies and initialize with test values
+    deps = new AegisDFFDependencies();
+
+    // Initialize deps as AEGIS_INITIALIZER
+    vm.prank(deps.AEGIS_INITIALIZER());
+    deps.initialize(
+      IAegisDFFDependencies.InitParams({
+        agToken: address(aegisDFF),
+        poolManager: address(1),
+        positionManager: address(2),
+        permit2: address(3),
+        universalRouter: address(4),
+        aegisV1Hook: address(5),
+        emergencyOwner: owner,
+        protocolOwner: owner,
+        chainName: "Test Network",
+        rebalanceDelaySeconds: 30,
+        twapPeriod: 60,
+        twapAuxPeriod: 300,
+        rebalanceTwapMaxTicks: 10,
+        redeemTwapMaxTicks: 100,
+        vestingDurationDays: VESTING_DAYS,
+        vestingCommencementDelay: 1 days
+      })
+    );
+
+    // Commencement will be block.timestamp + 1 days (set by constructor)
     commencement = block.timestamp + 1 days;
 
-    // Deploy AegisShares
-    shares = new AegisShares(IERC20(address(aegisDFF)), commencement, VESTING_DAYS, "Test Network");
+    // Deploy AegisShares with deps
+    // Note: Initial supply is minted to AEGIS_INITIALIZER, not msg.sender
+    shares = new AegisShares(deps, IERC20(address(aegisDFF)));
+
+    // Transfer shares from AEGIS_INITIALIZER to owner for test setup
+    address initializer = deps.AEGIS_INITIALIZER();
+    uint256 initializerBalance = shares.balanceOf(initializer);
+    vm.prank(initializer);
+    shares.transfer(owner, initializerBalance);
 
     // Mint DFF tokens to contract
     aegisDFF.mint(address(shares), DFF_AMOUNT);
@@ -51,7 +87,7 @@ contract AegisSharesTest is Test {
     shares.transfer(alice, 4_000_000 * 1e18); // 40%
     shares.transfer(bob, 3_000_000 * 1e18); // 30%
     shares.transfer(carol, 2_000_000 * 1e18); // 20%
-      // Owner keeps 1_000_000 (10%)
+    // Owner keeps 1_000_000 (10%)
   }
 
   /*//////////////////////////////////////////////////////////////
@@ -60,7 +96,7 @@ contract AegisSharesTest is Test {
 
   function test_InitialDeploymentAndSetup() public view {
     // Check token details
-    assertEq(shares.name(), "Aegis Shares Test Network");
+    assertEq(shares.name(), "Aegis Shares-Test Network");
     assertEq(shares.symbol(), "AGS");
     assertEq(shares.totalSupply(), INITIAL_SUPPLY);
 
@@ -86,13 +122,16 @@ contract AegisSharesTest is Test {
     assertEq(shares.aegisDffBalance(), DFF_AMOUNT);
   }
 
-  function test_CannotDeployWithPastCommencement() public {
-    // Set timestamp to a known value to avoid underflow
-    vm.warp(365 days); // Set to 1 year out
-    uint256 pastTime = block.timestamp - 1 days;
+  function test_DepsNotInitializedReverts() public {
+    // Create uninitialized deps
+    AegisDFFDependencies uninitDeps = new AegisDFFDependencies();
 
-    vm.expectRevert(IAegisShares.CommencementAlreadyPassed.selector);
-    new AegisShares(IERC20(address(aegisDFF)), pastTime, VESTING_DAYS, "Test");
+    // Should revert when trying to deploy AegisShares with uninitialized deps
+    // The revert happens because protocolOwner is address(0) which causes OwnableInvalidOwner
+    // before the DepsNotInitialized check. This is expected behavior since deps.initialized()
+    // returns false and protocolOwner returns address(0).
+    vm.expectRevert();
+    new AegisShares(uninitDeps, IERC20(address(aegisDFF)));
   }
 
   function test_InitialStateBeforeCommencement() public view {

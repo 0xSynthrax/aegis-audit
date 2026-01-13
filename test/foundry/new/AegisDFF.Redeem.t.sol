@@ -28,9 +28,12 @@ import { RouterParameters } from "@uniswap/universal-router/contracts/types/Rout
 import { IUniversalRouter } from "../../../contracts/interfaces/external/IUniversalRouter.sol";
 
 import { AegisDFF } from "../../../contracts/AegisDFF.sol";
+import { AegisDFFDependencies } from "../../../contracts/AegisDFFDependencies.sol";
+import { IAegisDFFDependencies } from "../../../contracts/interfaces/IAegisDFFDependencies.sol";
 import { AegisShares } from "../../../contracts/AegisShares.sol";
 import { AegisWithdrawal } from "../../../contracts/AegisWithdrawal.sol";
 import { IAegisErrors } from "../../../contracts/interfaces/IAegisErrors.sol";
+import { DFFTestHelper } from "../helpers/DFFTestHelper.sol";
 import { MAX_BPS, POSITIONS_FEE_BPS, OTHER_FEE_BPS } from "../../../contracts/libraries/Constants.sol";
 
 import { MockERC20 } from "solmate/src/test/utils/mocks/MockERC20.sol";
@@ -51,6 +54,7 @@ contract AegisDFFRedemptionFlowTest is Base_Test {
   using CurrencyLibrary for Currency;
 
   AegisDFF internal vault;
+  AegisDFFDependencies internal deps;
   AegisEngine internal engine;
   VaultRegistry internal registry;
   OracleManager internal engineOracle;
@@ -101,7 +105,7 @@ contract AegisDFFRedemptionFlowTest is Base_Test {
 
     agToken = Currency.unwrap(currency0);
     blueToken = Currency.unwrap(currency1);
-    
+
     // Create a different token for Engine pool to avoid TokenInUse error
     // This allows us to test both DFM and Engine pools together
     MockERC20 engineTokenMock = new MockERC20("Engine Token", "ENG", 18);
@@ -197,18 +201,17 @@ contract AegisDFFRedemptionFlowTest is Base_Test {
     });
     universalRouter = new UniversalRouter(routerParams);
 
-    vault = new AegisDFF(
-      IERC20Metadata(agToken),
-      "Redeem Flow Vault",
-      permit2,
-      block.timestamp + 1,
-      manager,
-      IPositionManager(address(lpm)),
-      IUniversalRouter(address(universalRouter)),
+    // Create vault with dependencies
+    (vault, deps) = DFFTestHelper.deployVault(
+      vm,
+      agToken,
+      address(manager),
+      address(lpm),
+      address(permit2),
+      address(universalRouter),
+      address(engineHook),
       owner
     );
-
-    vault.transferOwnership(owner);
 
     vm.prank(owner);
     vault.setAegisRouter(router);
@@ -226,7 +229,7 @@ contract AegisDFFRedemptionFlowTest is Base_Test {
     Currency engineTokenCurrency = Currency.wrap(engineToken);
     uint160 agTokenAddr = uint160(Currency.unwrap(currency0));
     uint160 engineTokenAddr = uint160(engineToken);
-    
+
     if (agTokenAddr < engineTokenAddr) {
       // Normal case: AG token is currency0
       engineKey = PoolKey({
@@ -251,7 +254,7 @@ contract AegisDFFRedemptionFlowTest is Base_Test {
       uint160 inverseSqrtPrice = uint160((1 << 192) / uint256(SQRT_PRICE_1_1));
       manager.initialize(engineKey, inverseSqrtPrice);
     }
-    
+
     // Add Engine pool to vault (can coexist with DFM since it uses different token)
     vm.prank(owner);
     (enginePid,) = vault.addPool(engineKey);
@@ -263,7 +266,7 @@ contract AegisDFFRedemptionFlowTest is Base_Test {
     vault.approveToken(blueToken);
     vault.approveToken(engineToken); // Approve engine token
     vm.stopPrank();
-    
+
     // Fund user1 with engine token for swaps
     deal(engineToken, user1, SWAP_AMOUNT * 4);
     vm.prank(user1);
@@ -470,7 +473,7 @@ contract AegisDFFRedemptionFlowTest is Base_Test {
         blueAmountReturned = amounts[i];
       }
     }
-    
+
     if (agAmountReturned > 0) {
       assertEq(agAmountReturned, ownerAgDelta, "Returned AG amount must match actual");
       console2.log("Token[0] AG amount matches:", amounts[0]);
@@ -868,9 +871,40 @@ contract AegisDFFRedemptionFlowTest is Base_Test {
     returns (AegisShares shares_, AegisWithdrawal helper_)
   {
     require(ownerShareAmount > 0 && dffFunding > 0, "helper config zero");
-    uint256 commencement = block.timestamp + 1 days;
-    shares_ = new AegisShares(IERC20(address(vault)), commencement, 30, "Helper Network");
-    helper_ = new AegisWithdrawal(shares_, vault);
+
+    // Create a separate deps for shares with short vesting
+    AegisDFFDependencies sharesDeps = new AegisDFFDependencies();
+    vm.prank(sharesDeps.AEGIS_INITIALIZER());
+    sharesDeps.initialize(
+      IAegisDFFDependencies.InitParams({
+        agToken: address(vault), // vault is the asset for shares
+        poolManager: address(manager),
+        positionManager: address(lpm),
+        permit2: address(permit2),
+        universalRouter: address(universalRouter),
+        aegisV1Hook: address(engineHook),
+        emergencyOwner: owner,
+        protocolOwner: address(this), // test contract is owner for setup
+        chainName: "Helper Network",
+        rebalanceDelaySeconds: 0,
+        twapPeriod: 60,
+        twapAuxPeriod: 300,
+        rebalanceTwapMaxTicks: 10,
+        redeemTwapMaxTicks: 100,
+        vestingDurationDays: 30,
+        vestingCommencementDelay: 1 days
+      })
+    );
+
+    shares_ = new AegisShares(sharesDeps, IERC20(address(vault)));
+    helper_ = new AegisWithdrawal(sharesDeps, shares_, vault);
+
+    // Transfer AegisShares from AEGIS_INITIALIZER to test contract
+    // (AegisShares now mints to AEGIS_INITIALIZER, not msg.sender)
+    address initializer = sharesDeps.AEGIS_INITIALIZER();
+    uint256 initializerShareBalance = shares_.balanceOf(initializer);
+    vm.prank(initializer);
+    shares_.transfer(address(this), initializerShareBalance);
 
     vm.prank(owner);
     vault.transfer(address(shares_), dffFunding);
@@ -884,7 +918,7 @@ contract AegisDFFRedemptionFlowTest is Base_Test {
       shares_.burn(remainder);
     }
 
-    vm.warp(commencement + shares_.DURATION_SECONDS() + 1);
+    vm.warp(block.timestamp + 1 days + shares_.DURATION_SECONDS() + 1);
     return (shares_, helper_);
   }
 
@@ -978,10 +1012,7 @@ contract AegisDFFRedemptionFlowTest is Base_Test {
     if (nativeV1LimitId != 0) {
       assertGt(lpm.getPositionLiquidity(nativeV1LimitId), 0, "native V1 limit position lacks liquidity after rebalance");
     }
-
   }
-
-  
 
   function _prepareRebalancedPools() internal virtual {
     vm.warp(vault.REBALANCE_START() + 2);
@@ -1008,7 +1039,7 @@ contract AegisDFFRedemptionFlowTest is Base_Test {
     // Final rebalance to distribute liquidity across ranges after swaps
     vm.prank(owner);
     vault.rebalanceFullRange(dfmPid, false);
-    
+
     vm.prank(owner);
     vault.rebalanceFullRange(enginePid, false);
 
@@ -1021,7 +1052,12 @@ contract AegisDFFRedemptionFlowTest is Base_Test {
     ids = PositionIds({ dfmBase: dfmBaseId, dfmLimit: dfmLimitId, engineLimit: engineLimitId });
   }
 
-  function _snapshotState(PositionIds memory ids, address account) internal view virtual returns (Snapshot memory snap) {
+  function _snapshotState(PositionIds memory ids, address account)
+    internal
+    view
+    virtual
+    returns (Snapshot memory snap)
+  {
     snap.dfmBase = lpm.getPositionLiquidity(ids.dfmBase);
     snap.dfmLimit = lpm.getPositionLiquidity(ids.dfmLimit);
     snap.engineLimit = lpm.getPositionLiquidity(ids.engineLimit);
@@ -1035,9 +1071,7 @@ contract AegisDFFRedemptionFlowTest is Base_Test {
   function _swapIntoDfmPosition(uint256 amount) internal {
     PoolSwapTest.TestSettings memory settings = PoolSwapTest.TestSettings({ takeClaims: false, settleUsingBurn: false });
     SwapParams memory params = SwapParams({
-      zeroForOne: false,
-      amountSpecified: -int256(amount),
-      sqrtPriceLimitX96: TickMath.MAX_SQRT_PRICE - 1
+      zeroForOne: false, amountSpecified: -int256(amount), sqrtPriceLimitX96: TickMath.MAX_SQRT_PRICE - 1
     });
     vm.prank(user1);
     swapRouter.swap(dfmKey, params, settings, bytes(""));
@@ -1046,9 +1080,7 @@ contract AegisDFFRedemptionFlowTest is Base_Test {
   function _swapIntoEnginePosition(uint256 amount) internal {
     PoolSwapTest.TestSettings memory settings = PoolSwapTest.TestSettings({ takeClaims: false, settleUsingBurn: false });
     SwapParams memory params = SwapParams({
-      zeroForOne: false,
-      amountSpecified: -int256(amount),
-      sqrtPriceLimitX96: TickMath.MAX_SQRT_PRICE - 1
+      zeroForOne: false, amountSpecified: -int256(amount), sqrtPriceLimitX96: TickMath.MAX_SQRT_PRICE - 1
     });
     vm.prank(user1);
     swapRouter.swap(engineKey, params, settings, bytes(""));
@@ -1056,8 +1088,9 @@ contract AegisDFFRedemptionFlowTest is Base_Test {
 
   function _swapIntoNativePosition(PoolKey memory key, uint256 amount) internal {
     PoolSwapTest.TestSettings memory settings = PoolSwapTest.TestSettings({ takeClaims: false, settleUsingBurn: false });
-    SwapParams memory params =
-      SwapParams({ zeroForOne: true, amountSpecified: -int256(amount), sqrtPriceLimitX96: TickMath.MIN_SQRT_PRICE + 1 });
+    SwapParams memory params = SwapParams({
+      zeroForOne: true, amountSpecified: -int256(amount), sqrtPriceLimitX96: TickMath.MIN_SQRT_PRICE + 1
+    });
     vm.deal(user1, amount);
     vm.prank(user1);
     swapRouter.swap{ value: amount }(key, params, settings, bytes(""));
@@ -1074,7 +1107,7 @@ contract AegisDFFRedemptionFlowTest is Base_Test {
 
     (, uint256 engineLimitId) = vault.getPoolPositions(enginePid);
     require(engineLimitId != 0, "Engine limit missing");
-    
+
     uint256 engineShares = engine.balanceOf(address(vault), _engineShareId());
     require(engineShares > 0, "Engine shares missing");
 
