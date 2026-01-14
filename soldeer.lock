@@ -1,0 +1,77 @@
+[[dependencies]]
+name = "@ethereum-optimism/optimism"
+version = "develop"
+git = "https://github.com/ethereum-optimism/optimism.git"
+rev = "947c82326a09d14af60ffd210e2232efcf938c23"
+
+[[dependencies]]
+name = "@openzeppelin-contracts"
+version = "5.3.0"
+git = "https://github.com/OpenZeppelin/openzeppelin-contracts.git"
+rev = "v5.3.0"
+
+[[dependencies]]
+name = "@solady"
+version = "0.0.245"
+git = "https://github.com/Vectorized/solady.git"
+rev = "v0.0.245"
+
+[[dependencies]]
+name = "@solo-labs/aegis-engine"
+version = "1.0.0"
+git = "https://github.com/labs-solo/aegis-engine.git"
+rev = "798a44db08fe65165bb75fa9676ba7e00a2c1290"
+
+[[dependencies]]
+name = "@uniswap/universal-router"
+version = "main"
+git = "https://github.com/Uniswap/universal-router.git"
+rev = "67553d8b067249dd7841d9d1b0eb2997b19d4bf9"
+
+[[dependencies]]
+name = "@uniswap/v2-core"
+version = "1.0.1"
+git = "https://github.com/Uniswap/v2-core.git"
+rev = "4dd59067c76dea4a0e8e4bfdda41877a6b16dedc"
+
+[[dependencies]]
+name = "@uniswap/v3-core"
+version = "1.0.0"
+git = "https://github.com/Uniswap/v3-core.git"
+rev = "e3589b192d0be27e100cd0daaf6c97204fdb1899"
+
+[[dependencies]]
+name = "aegis-dfm"
+version = "1.0.0"
+git = "https://github.com/labs-solo/AEGIS_DFM.git"
+rev = "689bbddf33b52003ae584b3c0f0f645f8d08728b"
+
+[[dependencies]]
+name = "forge-std"
+version = "1.10.0"
+git = "https://github.com/foundry-rs/forge-std.git"
+rev = "v1.10.0"
+
+[[dependencies]]
+name = "permit2"
+version = "main"
+git = "https://github.com/Uniswap/permit2.git"
+rev = "cc56ad0f3439c502c246fc5cfcc3db92bb8b7219"
+
+[[dependencies]]
+name = "solmate"
+version = "main"
+git = "https://github.com/transmissions11/solmate.git"
+rev = "89365b880c4f3c786bdd453d4b8e8fe410344a69"
+
+[[dependencies]]
+name = "v4-core"
+version = "main"
+git = "https://github.com/Uniswap/v4-core.git"
+rev = "d153b048868a60c2403a3ef5b2301bb247884d46"
+
+[[dependencies]]
+name = "v4-periphery"
+version = "main"
+git = "https://github.com/Uniswap/v4-periphery.git"
+rev = "3779387e5d296f39df543d23524b050f89a62917"

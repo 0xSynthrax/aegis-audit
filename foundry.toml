@@ -1,0 +1,80 @@
+[profile.default]
+# Use existing contracts directory instead of src
+src = "contracts"
+
+# Output directory for compiled artifacts
+out = "out"
+
+# Libraries directory for dependencies
+libs = ["dependencies"]
+
+# Cache directory
+cache_path = "cache_forge"
+
+# Minimum forge version required
+forge_version = ">=1.4.4"
+
+# Solidity compiler settings
+optimizer = true
+optimizer_runs = 1
+bytecode_hash = "none"  # Must match hardhat.config.ts for cross-tool compatibility
+via_ir = true
+
+# Test settings
+test = "test/foundry"
+
+# Script directory for deployment scripts
+script = "script"
+
+# EVM version
+evm_version = "cancun"
+
+# Gas reports
+gas_reports = ["*"]
+
+[profile.production]
+optimizer = true
+optimizer_runs = 1
+test = "tests/tests/change" #
+viaIR = true # compile viaIR to get AE below 24kB size limit for prod
+
+# Soldeer configuration
+[soldeer]
+remappings_generate = false
+remappings_regenerate = false
+recursive_deps = true
+
+# Formatter settings
+[fmt]
+line_length = 120
+tab_width = 2
+bracket_spacing = true
+
+# Documentation settings
+[doc]
+out = "docs"
+title = "Hardhat + Foundry Template"
+
+# RPC URL configurations for different networks
+[rpc_endpoints]
+mainnet = "https://1rpc.io/eth"
+sepolia = "https://0xrpc.io/sep"
+polygon = "https://1rpc.io/matic"
+
+# Local development
+anvil = "http://127.0.0.1:8545"
+
+[dependencies]
+forge-std = "1.10.0"
+"@openzeppelin-contracts" = "5.3.0"
+v4-core = { version = "main", git = "https://github.com/Uniswap/v4-core.git", branch = "main" }
+v4-periphery = { version = "main", git = "https://github.com/Uniswap/v4-periphery.git", branch = "main" }
+aegis-dfm = { version = "1.0.0", git = "https://github.com/labs-solo/AEGIS_DFM.git", branch = "use-soldeer" }
+"@solo-labs/aegis-engine" = { version = "1.0.0", git = "https://github.com/labs-solo/aegis-engine.git", branch = "main" }
+solmate = { version = "main", git = "https://github.com/transmissions11/solmate.git", branch = "main" }
+permit2 = { version = "main", git = "https://github.com/Uniswap/permit2.git", branch = "main" }
+"@uniswap/universal-router" = { version = "main", git = "https://github.com/Uniswap/universal-router.git", branch = "main" }
+"@uniswap/v2-core" = { version = "1.0.1", git = "https://github.com/Uniswap/v2-core.git", tag = "v1.0.1" }
+"@uniswap/v3-core" = { version = "1.0.0", git = "https://github.com/Uniswap/v3-core.git", tag = "v1.0.0" }
+"@ethereum-optimism/optimism" = { version = "develop", git = "https://github.com/ethereum-optimism/optimism.git", branch = "develop" }
+"@solady" = { version = "0.0.245", git = "https://github.com/Vectorized/solady.git", tag = "v0.0.245" }
